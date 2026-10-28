@@ -2,6 +2,10 @@
 setlocal
 cd /d "%~dp0"
 
+:: The page to start: the full UI, or with "restyle" (launch_restyle.bat) the one-image page
+set "APP=ui.py"
+if /i "%~1"=="restyle" set "APP=restyle.py"
+
 :: Use only the packages in python\, not ones from other Pythons on this PC (AppData)
 set "PYTHONNOUSERSITE=1"
 
@@ -91,5 +95,5 @@ echo.
 :start_ui
 echo  %DIM%Starting...%R%
 echo.
-python\python.exe app\ui.py
+python\python.exe app\%APP%
 pause

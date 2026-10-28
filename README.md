@@ -23,6 +23,7 @@ PyTTI Portable runs [pytti-core](https://github.com/pytti-tools/pytti-core) with
 ## Features
 
 - **Gradio web UI** with live preview, config save/load, and render controls
+- **Restyle** — a one-screen page for a single image: drop in a photo, describe what it should become, press Go (`launch_restyle.bat`)
 - **[3D animation](https://www.youtube.com/watch?v=W3oDPhUV0Pc)** with camera transforms (translate, rotate, zoom) and depth estimation
 - **Multiple image models**: Limited Palette, Unlimited Palette, and VQGAN (imagenet, coco, wikiart, sflckr, openimages)
 - **CLIP-guided rendering** with one or more CLIP models at a time (ViT-B/32, ViT-B/16, RN50x4 and others)
@@ -59,6 +60,8 @@ Or download the ZIP from GitHub and extract all of it. Either way, keep the fold
 1. Double-click **`install.bat`** (one-time, ~20-60 min depending on your connection)
 2. Double-click **`launch.bat`**
 3. The UI opens in your browser
+
+To restyle a single image instead, double-click **`launch_restyle.bat`**. Its page has an image box, a prompt, a "How much to change it" slider, Size, Quality and Style, and an Advanced section for the seed, steps, cutouts, CLIP models and palette. Its results are saved in `app\outputs` like any render, so the full UI's Output tab lists them too. Only one of the two pages can run at a time.
 
 To update: `git pull` from the pytti folder; [CHANGELOG.md](CHANGELOG.md) lists what changed in each version. `launch.bat` applies any new pytti-core patches automatically. When an update also changes the packages PyTTI needs, `launch.bat` says the installed packages are out of date: run `install.bat` and answer Y to update them in place. pip skips the packages that are already up to date.
 
@@ -97,12 +100,14 @@ Leave files that other programs use where they are, or those programs download t
 pytti/
 ├── install.bat          # One-time installer (downloads Python, PyTorch, deps)
 ├── launch.bat           # Starts the Gradio UI
+├── launch_restyle.bat   # Starts Restyle, the one-image page
 ├── PROMPTING.md         # Prompt and preset format reference
 ├── CHANGELOG.md         # What changed in each version
 ├── python/              # Embedded Python and all packages (created by install.bat)
 ├── cache/               # pip's download cache, models and Video Source conversions (see Disk space)
 ├── app/
 │   ├── ui.py            # Gradio web UI: the page and its buttons (launch.bat runs this)
+│   ├── restyle.py       # Restyle, the one-image page (launch_restyle.bat runs this)
 │   ├── presets.py       # Loading, saving and checking presets
 │   ├── render.py        # Starting, stopping, resuming and queueing renders; live log and progress
 │   ├── render_queue.py  # The render queue: its list and its file
