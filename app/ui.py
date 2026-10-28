@@ -123,19 +123,6 @@ _THEME_CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
 /* Font loads from Google Fonts; falls back to Courier New / monospace if offline */
 
-/* === SCANLINES === */
-body::before {
-    content: '';
-    position: fixed;
-    top: 0; left: 0; right: 0; bottom: 0;
-    background: repeating-linear-gradient(
-        0deg, transparent, transparent 3px,
-        rgba(0,0,0,0.10) 3px, rgba(0,0,0,0.10) 4px
-    );
-    pointer-events: none;
-    z-index: 10000;
-}
-
 /* === BASE === */
 *, *::before, *::after {
     font-family: 'Share Tech Mono', 'Courier New', monospace !important;

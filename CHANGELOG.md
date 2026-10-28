@@ -8,6 +8,10 @@ What changed in each version of PyTTI Portable, newest first.
 
 - Restyle, a one-screen page for a single image, started with `launch_restyle.bat`: drop in an image, describe what it should become, set how much to change it, the size, quality and style, and press Go. An Advanced section has the seed, steps, cutouts, CLIP models and palette. It renders with the same checks as the full UI, into `app\outputs`, where the full UI's Output tab lists its results.
 
+### Changed
+
+- The UI no longer draws scanlines over the page, which also darkened every fourth pixel row of the image previews.
+
 ## [1.2.0-beta] - 2026-12-25
 
 ### Added
