@@ -161,6 +161,33 @@ _paused = False                 # Stop holds the queue until Run queue or Add to
 _worker: threading.Thread | None = None
 QUEUE_HEADERS = ["#", "Image", "Prompt", "Change", "Steps", "Style", "State"]
 
+# Clicking the result opens it as large as the window allows; a click or Esc closes it.
+# Listening on the document, as Gradio replaces the img each time the result changes.
+ZOOM_HEAD = """
+<style>
+#result img { cursor: zoom-in; }
+#zoom { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
+        background: rgba(0, 0, 0, 0.9); cursor: zoom-out; }
+#zoom img { max-width: 95vw; max-height: 95vh; object-fit: contain; box-shadow: 0 0 24px #00e5ff55; }
+</style>
+<script>
+document.addEventListener("click", (e) => {
+    const img = e.target.closest("#result img");
+    if (img) {
+        const zoom = document.createElement("div");
+        zoom.id = "zoom";
+        zoom.innerHTML = "<img>";
+        zoom.firstChild.src = img.src;
+        zoom.addEventListener("click", () => zoom.remove());
+        document.body.appendChild(zoom);
+    }
+});
+document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") document.getElementById("zoom")?.remove();
+});
+</script>
+"""
+
 
 def add_jobs(images, *settings) -> list[str]:
     """Queue one job per image, all with the page's settings; the problems that kept any
@@ -267,7 +294,7 @@ def stop() -> str:
 def make_ui():
     defaults = presets.load_defaults()
     gr.set_static_paths([str(paths.OUTPUTS_DIR)])
-    with gr.Blocks(title="PyTTI Restyle", theme=ui._THEME, css=ui._THEME_CSS) as demo:
+    with gr.Blocks(title="PyTTI Restyle", theme=ui._THEME, css=ui._THEME_CSS, head=ZOOM_HEAD) as demo:
         gr.HTML("""
         <div style="display:flex; align-items:baseline; padding:12px 0 4px; border-bottom:1px solid #0d3048; margin-bottom:16px;">
             <span style="font-size:1.6rem; color:#00e5ff; letter-spacing:0.2em; text-transform:uppercase;">PyTTI</span>
@@ -277,7 +304,8 @@ def make_ui():
         """)
         with gr.Row(equal_height=True):
             image = gr.Image(label="Your image", type="filepath", sources=["upload", "clipboard"], height=420)
-            result = gr.Image(label="Result", type="filepath", interactive=False, height=420)
+            result = gr.Image(label="Result (click to enlarge)", type="filepath", interactive=False, height=420,
+                              elem_id="result")
         prompt = gr.Textbox(label="Prompt", lines=2, placeholder="an oil painting with thick brush strokes",
                             info="What the image should become. Short phrases work best; separate several with |.")
         with gr.Row():

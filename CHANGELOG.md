@@ -8,6 +8,7 @@ What changed in each version of PyTTI Portable, newest first.
 
 - Restyle, a one-screen page for a single image, started with `launch_restyle.bat`: drop in an image, describe what it should become, set how much to change it, the size, quality and style, and press Go. An Advanced section has the seed, steps, cutouts, CLIP models and palette. It renders with the same checks as the full UI, into `app\outputs`, where the full UI's Output tab lists its results.
 - A queue for Restyle: Add to queue saves the page's image and settings as a job, or one job per image in the Queue section's "Several images" box. Jobs render one after another, also with the page closed, and the Queue table shows each one's image, prompt, settings and state. Stop holds the queue; Run queue continues it and Clear queue empties it.
+- Clicking Restyle's result opens it as large as the window allows; a click or Esc closes it.
 
 ### Changed
 
