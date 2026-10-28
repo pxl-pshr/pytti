@@ -9,6 +9,8 @@ runs too.
 """
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 # The embedded Python doesn't add this file's folder to sys.path
@@ -124,18 +126,142 @@ def build_preset(image, prompt, change, size, quality, style,
     return (None if problems else preset), problems
 
 
-def start(*args) -> str:
-    """Save the preset and start the render; what to show in the status box."""
+def _render(preset: dict) -> str:
+    """Save the preset and start its render; call with _start_lock held. What to show in the status box.
+
+    pytti reads config/conf/_restyle.yaml after the render starts, so it isn't saved while
+    a render is running.
+    """
     if render._running:
-        return "Already rendering. Stop it first, or wait for it to finish."
-    preset, problems = build_preset(*args)
-    if preset is None:
-        return " ".join(problems)
+        return "Already rendering. Stop it first, wait for it to finish, or press Add to queue."
     try:
         presets.save_yaml(paths.CONF_DIR / f"{PRESET}.yaml", preset, header="# @package _global_\n")
     except OSError as e:
         return f"Could not save config/conf/{PRESET}.yaml: {e.strerror or e}."
     return render.start_render(f"{PRESET}.yaml")
+
+
+def start(*args) -> str:
+    """Start a render of the page's settings; what to show in the status box."""
+    preset, problems = build_preset(*args)
+    if preset is None:
+        return " ".join(problems)
+    with _start_lock:
+        return _render(preset)
+
+
+# ---------------------------------------------------------------------------
+# Queue: jobs that render one after another, started by a thread so the queue keeps going
+# with the page closed
+# ---------------------------------------------------------------------------
+_start_lock = threading.Lock()  # serializes saving _restyle.yaml and starting its render
+_queue: list[dict] = []         # jobs in the order added: preset, a row for the table, state
+_current: dict | None = None    # the job rendering now
+_paused = False                 # Stop holds the queue until Run queue or Add to queue
+_worker: threading.Thread | None = None
+QUEUE_HEADERS = ["#", "Image", "Prompt", "Change", "Steps", "Style", "State"]
+
+
+def add_jobs(images, *settings) -> list[str]:
+    """Queue one job per image, all with the page's settings; the problems that kept any
+    image out, each led by its file name."""
+    global _paused
+    problems = []
+    for image in images:
+        preset, why = build_preset(image, *settings)
+        if preset is None:
+            problems.append(f"{Path(image).name if image else 'Your image'}: {' '.join(why)}")
+            continue
+        with _start_lock:
+            _queue.append({"preset": preset, "state": "waiting", "row": [
+                Path(image).name, preset["scenes"], settings[1], preset["steps_per_scene"], preset["image_model"]]})
+            _paused = False
+    _start_worker()
+    return problems
+
+
+def _advance():
+    """Record how the job that was rendering ended, and start the next one unless the queue
+    is held or something else is rendering."""
+    global _current
+    with _start_lock:
+        if render._running:
+            return
+        if _current is not None:
+            status = render._render_status or ""
+            _current["state"] = ("done" if status == "Render complete." else
+                                 "stopped" if status.startswith("Render stopped") else "failed")
+            _current = None
+        while not _paused:
+            job = next((job for job in _queue if job["state"] == "waiting"), None)
+            if job is None:
+                return
+            message = _render(job["preset"])
+            if render._running:
+                job["state"], _current = "rendering", job
+                return
+            job["state"] = "failed"  # couldn't start; on to the next
+            render._render_status = message
+
+
+def _work():
+    while True:
+        try:
+            _advance()
+        except Exception as e:  # keep the queue going
+            print(f"Restyle queue: {e!r}")
+        time.sleep(1)
+
+
+def _start_worker():
+    global _worker
+    if _worker is None:
+        _worker = threading.Thread(target=_work, daemon=True)
+        _worker.start()
+
+
+def waiting() -> int:
+    return sum(job["state"] == "waiting" for job in _queue)
+
+
+def queue_rows() -> dict:
+    """The queue table's value."""
+    return {"headers": QUEUE_HEADERS, "data": [[n, *job["row"], job["state"]] for n, job in enumerate(_queue, 1)]}
+
+
+def queue_status() -> str | None:
+    """What the queue is doing, for the status box; None when it has nothing to say."""
+    if _current is not None:
+        n = _queue.index(_current) + 1
+        return f"Queue: rendering {n} of {len(_queue)} ({_current['row'][0]}), {waiting()} waiting."
+    if _paused and waiting():
+        return f"Queue held with {waiting()} waiting; press Run queue to continue."
+    return None
+
+
+def run_queue() -> str:
+    global _paused
+    _paused = False
+    if not waiting():
+        return "The queue is empty. Set up a restyle and press Add to queue."
+    _start_worker()
+    return "Running the queue." if not render._running else "The queue runs once this render ends."
+
+
+def clear_queue() -> str:
+    """Drop every job except the one rendering."""
+    with _start_lock:
+        _queue[:] = [job for job in _queue if job is _current]
+    return "Queue cleared." if not _current else "Queue cleared; the render in progress keeps going."
+
+
+def stop() -> str:
+    """Stop the render and hold the queue."""
+    global _paused
+    with _start_lock:
+        _paused = True
+    message = render.stop_render().split(" Resume Render")[0]
+    return message + (f" The queue is held with {waiting()} waiting; press Run queue to continue." if waiting() else "")
 
 
 def make_ui():
@@ -166,11 +292,21 @@ def make_ui():
                              info="Limited Palette: painterly. Unlimited Palette: photographic. VQGAN: classic neural look.")
         with gr.Row():
             go = gr.Button("Go", variant="primary", scale=2)
-            stop = gr.Button("Stop", variant="stop", scale=1)
+            add = gr.Button("Add to queue", variant="primary", scale=1)
+            stop_button = gr.Button("Stop", variant="stop", scale=1)
             again = gr.Button("Restyle the result", variant="secondary", scale=1)
             folder = gr.Button("Open output folder", variant="secondary", scale=1)
         status = gr.Textbox(label="Status", interactive=False, lines=2)
         progress = gr.Textbox(label="Progress", interactive=False, lines=1)
+        with gr.Accordion("Queue", open=False):
+            more = gr.File(label="Several images (optional)", file_count="multiple", file_types=["image"],
+                           type="filepath", height=120)
+            gr.Markdown("Add to queue makes one job from the page as it is, or one per image here when there are any. "
+                        "Jobs render one after another, also with this page closed; change the settings and add more any time.")
+            with gr.Row():
+                run = gr.Button("Run queue", variant="secondary")
+                clear = gr.Button("Clear queue", variant="secondary")
+            table = gr.Dataframe(headers=QUEUE_HEADERS, value=queue_rows(), interactive=False, wrap=True)
         with gr.Accordion("Advanced", open=False):
             with gr.Row():
                 seed = gr.Textbox(label="Seed (blank = random)", info="Enter the seed from a result's log to repeat it.")
@@ -189,22 +325,43 @@ def make_ui():
             log = gr.Textbox(label="Log", lines=14, max_lines=14, interactive=False, elem_id="log-box")
         timer = gr.Timer(value=2, active=False)
 
-        inputs = [image, prompt, change, size, quality, style, seed, steps, cutouts, clip_models,
-                  palette_size, palettes, accumulation]
+        settings = [prompt, change, size, quality, style, seed, steps, cutouts, clip_models,
+                    palette_size, palettes, accumulation]
+        inputs = [image, *settings]
+
+        def busy() -> bool:
+            """Whether the page needs live updates: a render, or a queue about to start one."""
+            return render._running or (bool(waiting()) and not _paused)
 
         def go_clicked(*args):
             message = start(*args)
-            return message, gr.Timer(active=render._running)
+            return message, gr.Timer(active=busy())
+
+        def add_clicked(image, files, *settings):
+            images = [str(f) for f in files] if files else [image]
+            problems = add_jobs(images, *settings)
+            added = len(images) - len(problems)
+            message = " ".join([f"Added {added} to the queue." if added else "Nothing added.", *problems])
+            return message, queue_rows(), gr.Timer(active=busy())
 
         def tick():
             running = render._running
             frame = runs.get_latest_frame(NAMESPACE) if render._render_dir is not None else None
+            queue = queue_status()
             if running:
-                return render._get_eta() or "Starting: loading models...", frame or gr.skip(), render.get_log(), gr.skip(), gr.Timer(active=True)
-            return "", frame or gr.skip(), render.get_log(), render._render_status or gr.skip(), gr.Timer(active=False)
+                return (render._get_eta() or "Starting: loading models...", frame or gr.skip(), render.get_log(),
+                        queue or gr.skip(), queue_rows(), gr.Timer(active=True))
+            return ("", frame or gr.skip(), render.get_log(), queue or render._render_status or gr.skip(),
+                    queue_rows(), gr.Timer(active=busy()))
 
         def stop_clicked():
-            return render.stop_render().split(" Resume Render")[0], gr.Timer(active=False)
+            return stop(), queue_rows(), gr.Timer(active=False)
+
+        def run_clicked():
+            return run_queue(), gr.Timer(active=busy())
+
+        def clear_clicked():
+            return clear_queue(), queue_rows()
 
         def restyle_result(current):
             return current if current else gr.skip()
@@ -218,12 +375,15 @@ def make_ui():
             return f"Opened {folder_path}."
 
         go.click(fn=go_clicked, inputs=inputs, outputs=[status, timer])
-        timer.tick(fn=tick, outputs=[progress, result, log, status, timer])
-        stop.click(fn=stop_clicked, outputs=[status, timer])
+        add.click(fn=add_clicked, inputs=[image, more, *settings], outputs=[status, table, timer])
+        timer.tick(fn=tick, outputs=[progress, result, log, status, table, timer])
+        stop_button.click(fn=stop_clicked, outputs=[status, table, timer])
+        run.click(fn=run_clicked, outputs=[status, timer])
+        clear.click(fn=clear_clicked, outputs=[status, table])
         again.click(fn=restyle_result, inputs=[result], outputs=[image])
         folder.click(fn=open_folder, outputs=[status])
-        # A page reload resets the timer; resume live updates if a render is still going
-        demo.load(fn=lambda: gr.Timer(active=render._running), outputs=[timer])
+        # A page reload resets the timer and table; resume live updates if a render is still going
+        demo.load(fn=lambda: (gr.Timer(active=busy()), queue_rows()), outputs=[timer, table])
     return demo
 
 

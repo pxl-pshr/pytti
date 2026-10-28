@@ -111,4 +111,101 @@ def test_start_renders_the_saved_preset(picture, monkeypatch, tmp_path):
 def test_the_page_builds():
     demo = restyle.make_ui()
     names = {fn.name for fn in demo.fns.values()}
-    assert {"go_clicked", "tick", "stop_clicked", "restyle_result", "open_folder"} <= names
+    assert {"go_clicked", "add_clicked", "tick", "stop_clicked", "run_clicked", "clear_clicked",
+            "restyle_result", "open_folder"} <= names
+
+
+class Started(list):
+    """The prompts of the renders started, in order."""
+
+
+@pytest.fixture
+def queue(monkeypatch, tmp_path):
+    """An empty queue whose renders only record their prompt; .end(status) ends the one rendering."""
+    monkeypatch.setattr(restyle, "_queue", [])
+    monkeypatch.setattr(restyle, "_current", None)
+    monkeypatch.setattr(restyle, "_paused", False)
+    monkeypatch.setattr(restyle, "_start_worker", lambda: None)  # the tests call _advance themselves
+    monkeypatch.setattr(paths, "CONF_DIR", tmp_path)
+    monkeypatch.setattr(render, "_running", False)
+    monkeypatch.setattr(render, "_render_status", None)
+    started = Started()
+
+    def start_render(name):
+        started.append(presets.load_yaml(tmp_path / name)["scenes"])
+        render._running = True
+        return "Render started."
+
+    def end(status="Render complete."):
+        render._running, render._render_status = False, status
+        restyle._advance()
+
+    monkeypatch.setattr(render, "start_render", start_render)
+    started.end = end
+    return started
+
+
+def add(images, prompt="an oil painting"):
+    return restyle.add_jobs(images, prompt, 50, 512, "Fast", "Limited Palette")
+
+
+def states():
+    return [row[-1] for row in restyle.queue_rows()["data"]]
+
+
+def test_jobs_render_one_after_another(queue, picture):
+    assert add([picture(), picture(480, 640)], "first") == []
+    add([picture()], "second")
+    assert states() == ["waiting"] * 3
+    restyle._advance()
+    assert queue == ["first"] and states() == ["rendering", "waiting", "waiting"]
+    restyle._advance()  # still rendering: nothing new starts
+    assert queue == ["first"]
+    queue.end()
+    queue.end("Render ended (exit code 1).")
+    assert queue == ["first", "first", "second"] and states() == ["done", "failed", "rendering"]
+    assert "rendering 3 of 3" in restyle.queue_status()
+    queue.end()
+    assert states() == ["done", "failed", "done"] and restyle.queue_status() is None
+
+
+def test_a_job_per_image_that_opens(queue, picture, tmp_path):
+    notes = tmp_path / "notes.txt"
+    notes.write_text("not an image")
+    problems = add([picture(), str(notes), None])
+    assert len(restyle._queue) == 1 and len(problems) == 2
+    assert problems[0].startswith("notes.txt: Could not open") and problems[1].startswith("Your image: Drop in")
+    assert restyle.queue_rows()["data"][0][1:6] == ["photo 640x480.png", "an oil painting", 50, 200, "Limited Palette"]
+
+
+def test_stop_holds_the_queue(queue, picture, monkeypatch):
+    add([picture(), picture()])
+    restyle._advance()
+    monkeypatch.setattr(render, "stop_render", lambda: queue.end("Render stopped.") or "Render stopped. Resume Render ...")
+    assert restyle.stop() == "Render stopped. The queue is held with 1 waiting; press Run queue to continue."
+    assert states() == ["stopped", "waiting"] and "held" in restyle.queue_status()
+    restyle._advance()
+    assert len(queue) == 1
+    assert restyle.run_queue() == "Running the queue."
+    restyle._advance()
+    assert len(queue) == 2 and states() == ["stopped", "rendering"]
+
+
+def test_the_queue_waits_for_a_render_started_with_go(queue, picture):
+    assert restyle.start(picture(), "go", 50, 512, "Fast", "Limited Palette") == "Render started."
+    add([picture()], "queued")
+    restyle._advance()
+    assert queue == ["go"] and states() == ["waiting"]
+    queue.end()
+    assert queue == ["go", "queued"]
+    assert "Add to queue" in restyle.start(picture(), "go again", 50, 512, "Fast", "Limited Palette")
+
+
+def test_clear_keeps_the_render_in_progress(queue, picture):
+    add([picture(), picture()])
+    restyle._advance()
+    assert "keeps going" in restyle.clear_queue()
+    assert states() == ["rendering"]
+    queue.end()
+    restyle.clear_queue()
+    assert states() == [] and "empty" in restyle.run_queue()
