@@ -5,8 +5,8 @@ Run via launch.bat — do not run directly with system Python.
 
 This file builds the page and wires up its buttons. The rest of the app is in the
 modules next to it: paths.py (folders), help_text.py (tips and the FAQ tab),
-presets.py (presets and their checks), render.py (running renders) and runs.py
-(runs on disk and Encode Video).
+presets.py (presets and their checks), render.py (running renders), render_queue.py
+(renders waiting their turn) and runs.py (runs on disk and Encode Video).
 """
 __version__ = "1.1.0-beta"  # install.bat and launch.bat read this line for their banners
 import ctypes
@@ -81,7 +81,11 @@ from presets import (
     load_defaults, long_prompts, missing_files, preset_base, preset_risks, write_conf,
 )
 import render
-from render import _get_eta, get_log, low_fps, resume_render, start_render, stop_render
+import render_queue
+from render import (
+    _get_eta, get_log, low_fps, queue_render, remove_from_queue, resume_render, start_queue,
+    start_render, stop_render,
+)
 from runs import _newest_run, encode_video, get_encodable_runs, get_latest_frame, run_fps
 
 
@@ -243,6 +247,14 @@ p, .prose p { color: #5fa8be !important; }
 .warning p { color: #ff6d00 !important; font-size: 0.85rem !important; }
 /* Unlike .btn-sm it grows with its label, which names each setting it changes */
 .warning-btn { min-height: 42px !important; padding: 4px 12px !important; align-self: flex-end !important; text-wrap: balance; }
+
+/* === QUEUE === */
+/* One render per line, its prompts as they were typed */
+#queue-list [data-testid="checkbox-group"] { flex-direction: column; }
+#queue-list label { background: #020a10 !important; border: 1px solid #0d3048 !important; border-radius: 2px !important; box-shadow: none !important; }
+#queue-list label:hover, #queue-list label.selected { border-color: #00e5ff !important; }
+#queue-list label span { text-transform: none; letter-spacing: normal; font-size: 0.8rem !important; }
+#queue-list label.selected span { color: #00e5ff !important; }
 
 /* === LOG / MONO OUTPUTS === */
 #log-box textarea { color: #39ff14 !important; background: #020a10 !important; font-size: 0.75rem !important; }
@@ -485,9 +497,10 @@ def make_ui():
                     low_fps_note = gr.Markdown(elem_classes=["warning"])
                     low_fps_btn = gr.Button(variant="secondary", scale=0, min_width=400, elem_classes=["warning-btn"])
                 with gr.Row():
-                    run_btn = gr.Button("Start Render", variant="primary", scale=2)
-                    resume_btn = gr.Button("Resume Render", variant="secondary", scale=1)
-                    stop_btn = gr.Button("Stop Render", variant="stop", scale=1)
+                    run_btn = gr.Button("Start Render", variant="primary", scale=2, min_width=120)
+                    queue_btn = gr.Button("Add to Queue", variant="secondary", scale=1, min_width=120)
+                    resume_btn = gr.Button("Resume Render", variant="secondary", scale=1, min_width=120)
+                    stop_btn = gr.Button("Stop Render", variant="stop", scale=1, min_width=120)
                 status_box = gr.Textbox(label="Status", interactive=False, lines=1)
                 progress_box = gr.Textbox(label="Progress", interactive=False, lines=1)
                 # Keys from the last loaded preset that have no widget, carried over when saving under a new name
@@ -495,6 +508,17 @@ def make_ui():
                 # (file name, mtime_ns) of the preset as last loaded or saved here, to notice edits made
                 # outside the UI and saves over a preset this page never loaded
                 conf_stamp = gr.State(None)
+
+                # Shown by show_queue once the queue is used
+                with gr.Column(visible=False) as queue_panel:
+                    gr.Markdown("### Queue")
+                    queue_list = gr.CheckboxGroup(label="Queue", show_label=False, elem_id="queue-list")
+                    with gr.Row() as queue_buttons:
+                        start_queue_btn = gr.Button("Start Queue", variant="primary")
+                        remove_btn = gr.Button("Remove", variant="secondary", scale=0, min_width=160)
+                    finished_box = gr.Textbox(label="Finished renders", interactive=False, lines=1, max_lines=8)
+                # (render_queue.version, whether a render ran) of the queue as this page shows it
+                queue_shown = gr.State((0, False))
 
                 gr.Markdown("### Live Log")
                 log_box = gr.Textbox(label="Log", lines=20, interactive=False, max_lines=20, elem_id="log-box")
@@ -565,6 +589,7 @@ def make_ui():
         assert fields.keys() == CONF_KEYS, fields.keys() ^ CONF_KEYS
         all_inputs = [fields[key] for key in CONF_FIELDS]
         labels = {key: widget.label for key, widget in fields.items()}
+        render_queue.labels = labels
 
         # ----------------------------------------------------------------
         # Callbacks
@@ -663,13 +688,44 @@ def make_ui():
             # the log is final; that last tick turns polling off
             return _live_view(namespace, render._running)
 
-        def tick(namespace, encode_pick):
+        def tick(namespace, encode_pick, ticked, shown):
             running = render._running
             view = _live_view(namespace, running)
-            if running:
-                return *view, gr.skip(), gr.skip()
-            # The render has ended: say how, and offer its frames for encoding
-            return *view, render._render_status or gr.skip(), refresh_encode_list(encode_pick)
+            queue = show_queue(ticked, shown)
+            version, news = render_queue.news
+            if running and version <= shown[0]:
+                return *view, gr.skip(), gr.skip(), *queue
+            # A render has ended: say how, or which one the queue started next, and offer its
+            # frames for encoding
+            status = news if running else render._render_status or gr.skip()
+            return *view, status, refresh_encode_list(encode_pick), *queue
+
+        def show_queue(ticked, shown):
+            """The queue on the Run tab, for queue_outputs; left as it is if the page already shows it."""
+            now = (render_queue.version, render._running)
+            if shown == now:
+                return [gr.skip()] * 6
+            running = now[1]
+            listed = render_queue.choices(render._render_conf)
+            waiting, failed = render_queue.in_state("waiting"), render_queue.in_state("failed")
+            if not running:
+                info = "Start Queue renders them one after another" + (", and tries those that failed again." if failed else ".")
+            elif waiting:
+                info = "They start by themselves, one after another, when the current render is done." + (
+                    " Those that failed wait for Start Queue." if failed else "")
+            else:
+                info = "Start Queue tries them again. It shows here when nothing is rendering."
+            info += " To take renders out, tick them and press Remove."
+            ids = [entry_id for _, entry_id in listed]
+            return (
+                gr.Column(visible=bool(listed or render_queue.finished)),
+                gr.CheckboxGroup(choices=listed, value=[entry_id for entry_id in ticked or [] if entry_id in ids],
+                                 info=info, visible=bool(listed)),
+                gr.Row(visible=bool(listed)),
+                gr.Button(visible=not running),
+                gr.Textbox(value="\n".join(render_queue.finished), visible=bool(render_queue.finished)),
+                now,
+            )
 
         def load_existing(name):
             global _last_preset
@@ -716,27 +772,37 @@ def make_ui():
             dropdown = gr.Dropdown(choices=load_choices(), value=name)
             return values + [_conf_name(name) if stamp else "", extras, status, dropdown, stamp]
 
-        def run_and_activate_timer(name, extras, stamp, *args):
+        def _save_and_render(render_preset, name, extras, stamp, args):
+            """Save the preset, so that its file always matches the page, and start its render or
+            queue it: render_preset is start_render or queue_render."""
             global _last_preset
-            if render._running:
-                # Don't overwrite a preset that may be in use; just resume live updates
-                return gr.update(), "Already running.", gr.Timer(active=True), gr.update()
             filename = f"{_conf_name(name)}.yaml"
             if _not_loaded_here(filename, stamp):
                 dropdown, question, stamp = _ask_before_replacing(filename)
-                return dropdown, question, gr.Timer(active=False), stamp
+                return dropdown, question, gr.Timer(active=render._running), stamp
             changed = _changed_on_disk(filename, stamp)
             if changed:
                 # Never render over outside edits; a Save after this warning overwrites them
-                return gr.update(), _changed_message(filename), gr.Timer(active=False), (stamp[0], stamp[1], changed)
-            # Auto-save before running so the YAML always matches the UI
+                return gr.update(), _changed_message(filename), gr.Timer(active=render._running), (stamp[0], stamp[1], changed)
             filename, status = _save_preset(name, extras, args, for_render=True)
             if filename is None:
-                return gr.update(), " ".join(status), gr.Timer(active=False), gr.update()
+                return gr.update(), " ".join(status), gr.Timer(active=render._running), gr.update()
             _last_preset = _listed_name(filename)
             stamp = (filename, _conf_mtime(filename), None)
-            msg = start_render(filename)
+            msg = render_preset(filename)
             return gr.Dropdown(choices=load_choices()), " ".join([msg] + status), gr.Timer(active=render._running), stamp
+
+        def run_and_activate_timer(name, extras, stamp, *args):
+            if render._running:
+                # Also resumes live updates
+                return gr.update(), "Already running. To render these settings after it, press Add to Queue.", gr.Timer(active=True), gr.update()
+            return _save_and_render(start_render, name, extras, stamp, args)
+
+        def add_to_queue(name, extras, stamp, *args):
+            return _save_and_render(queue_render, name, extras, stamp, args)
+
+        def queue_and_timer():
+            return start_queue(), gr.Timer(active=render._running)
 
         def stop_and_deactivate_timer(namespace, encode_pick):
             msg = stop_render()
@@ -772,17 +838,26 @@ def make_ui():
             return fps if fps else gr.skip()
 
         save_btn.click(fn=save_config, inputs=[conf_name_input, extras_state, conf_stamp] + all_inputs, outputs=[load_conf_dropdown, status_box, conf_stamp])
-        run_btn.click(fn=run_and_activate_timer, inputs=[conf_name_input, extras_state, conf_stamp] + all_inputs, outputs=[load_conf_dropdown, status_box, timer, conf_stamp])
-        stop_btn.click(fn=stop_and_deactivate_timer, inputs=[file_namespace, encode_choice], outputs=[status_box, timer, log_box, frame_preview, progress_box, encode_run_dropdown])
-        resume_btn.click(fn=resume_last, outputs=[status_box, timer])
-        resume_run_btn.click(fn=resume_picked, inputs=[encode_run_dropdown], outputs=[encode_status, status_box, timer])
+        queue_outputs = [queue_panel, queue_list, queue_buttons, start_queue_btn, finished_box, queue_shown]
+        queue_update = dict(fn=show_queue, inputs=[queue_list, queue_shown], outputs=queue_outputs, show_progress="hidden")
+        render_inputs = [conf_name_input, extras_state, conf_stamp] + all_inputs
+        render_outputs = [load_conf_dropdown, status_box, timer, conf_stamp]
+        run_btn.click(fn=run_and_activate_timer, inputs=render_inputs, outputs=render_outputs).then(**queue_update)
+        queue_btn.click(fn=add_to_queue, inputs=render_inputs, outputs=render_outputs).then(**queue_update)
+        start_queue_btn.click(fn=queue_and_timer, outputs=[status_box, timer]).then(**queue_update)
+        remove_btn.click(fn=remove_from_queue, inputs=[queue_list], outputs=[status_box]).then(**queue_update)
+        stop_btn.click(fn=stop_and_deactivate_timer, inputs=[file_namespace, encode_choice], outputs=[status_box, timer, log_box, frame_preview, progress_box, encode_run_dropdown]).then(**queue_update)
+        resume_btn.click(fn=resume_last, outputs=[status_box, timer]).then(**queue_update)
+        resume_run_btn.click(fn=resume_picked, inputs=[encode_run_dropdown], outputs=[encode_status, status_box, timer]).then(**queue_update)
         refresh_btn.click(fn=refresh, inputs=[file_namespace], outputs=[log_box, frame_preview, progress_box, timer])
-        timer.tick(fn=tick, inputs=[file_namespace, encode_choice], outputs=[log_box, frame_preview, progress_box, timer, status_box, encode_run_dropdown])
+        timer.tick(fn=tick, inputs=[file_namespace, encode_choice, queue_list, queue_shown],
+                   outputs=[log_box, frame_preview, progress_box, timer, status_box, encode_run_dropdown] + queue_outputs)
         load_outputs = all_inputs + [conf_name_input, extras_state, status_box, load_conf_dropdown, conf_stamp]
         load_btn.click(fn=load_existing, inputs=[load_conf_dropdown], outputs=load_outputs)
         refresh_configs_btn.click(fn=lambda: gr.Dropdown(choices=load_choices()), outputs=[load_conf_dropdown])
         # A page reload resets the timer; resume live updates if a render is still going
         demo.load(fn=lambda: gr.Timer(active=render._running), outputs=[timer])
+        demo.load(**queue_update)
         # It also resets every field to default.yaml's values and empties Config Name; bring
         # back the preset last loaded or saved, as it is on disk
         demo.load(fn=lambda: load_existing(_last_preset), outputs=load_outputs)
@@ -838,6 +913,7 @@ if __name__ == "__main__":
         print("PyTTI is already running in another window. Use that one (its address is shown there), or close it to start PyTTI again.")
         sys.exit(0)
     print(f"Using Python: {paths.PYTHON_EXE}")
+    render_queue.load()
     demo = make_ui()
     # This PC only: the UI starts renders, and their motion expressions run as Python code
     demo.launch(inbrowser=True, show_api=False, server_name="127.0.0.1", share=False)

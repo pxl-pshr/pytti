@@ -29,6 +29,7 @@ PyTTI Portable is a self-contained distributable of [pytti-core](https://github.
 - **Video Source mode** for style transfer onto existing video, with optical flow keeping frames consistent
 - **Breath mode** — linear crossfade from init image to CLIP-optimized output over the full render. Frame 1 is your original image; the final frame is fully transformed by CLIP. Creates smooth "emergence" animations showing the AI interpretation gradually taking over (best with little or no camera motion)
 - **Video encoding** — built-in ffmpeg encoding (MP4 H.264, ProRes 4444, ProRes HQ) directly from the Output tab
+- **Render queue** — change the prompt or any other setting while a render runs and press Add to Queue; it renders when the current one is done
 - **Resume Render** — continue a render that was stopped, failed or cut off by a restart from its last backup, in the same run folder
 - **Audioreactive** animation support (audio filters are set in the preset YAML)
 - **Config system** powered by Hydra — save, load, and share render presets as YAML files. A preset can run code on your PC, so only render presets from people you trust; PyTTI checks each one before it renders (see [Troubleshooting](#troubleshooting))
@@ -102,7 +103,8 @@ pytti/
 ├── app/
 │   ├── ui.py            # Gradio web UI: the page and its buttons (launch.bat runs this)
 │   ├── presets.py       # Loading, saving and checking presets
-│   ├── render.py        # Starting, stopping and resuming renders; live log and progress
+│   ├── render.py        # Starting, stopping, resuming and queueing renders; live log and progress
+│   ├── render_queue.py  # The render queue: its list and its file
 │   ├── runs.py          # Runs on disk, latest frame and Encode Video
 │   ├── help_text.py     # Field tips and the FAQ tab
 │   ├── paths.py         # The folders the UI uses
@@ -114,6 +116,7 @@ pytti/
 │   ├── outputs/         # Renders, one folder per run (created on first render)
 │   └── config/
 │       ├── default.yaml # Default render settings
+│       ├── queue.json   # The render queue (created on first use)
 │       └── conf/        # User-saved presets
 ├── tests/               # Tests that need no GPU (see Tests; not in the ZIP download)
 └── docs/images/         # Pictures for this README (not in the ZIP download)
@@ -126,6 +129,16 @@ PyTTI uses CLIP to guide an image generator (Limited Palette, Unlimited Palette 
 ## Writing Prompts
 
 [PROMPTING.md](PROMPTING.md) is the format reference for prompts and presets: the scene syntax, weights and stops, masks, time-based and audio-reactive weights, preset YAML and worked examples. It is written so you can hand it to an AI assistant and ask for a prompt or a preset that loads on the first try.
+
+## Queueing Renders
+
+While a render runs, change the prompt or any other setting and press **Add to Queue** on the Run tab. It saves the preset, like Start Render, and queues it as it is at that moment, so you can go on changing the same preset and queue it again. Each render in the queue starts by itself when the one before it is done. The browser page can be closed meanwhile, but the `launch.bat` window has to stay open. When nothing renders and the queue is empty, Add to Queue starts the render right away.
+
+The **Queue** list names each render by its preset and the settings that differ from the render before it, such as `sunset (Cutouts 50 → 40)`. To take renders out, tick them and press Remove. **Finished renders** says which run folder each one went to, until PyTTI is closed.
+
+- **Stop Render** stops the current render and holds the queue. **Start Queue** goes on with it; so does Start Render or Resume Render, once that render is done.
+- **A render that fails** stays in the list with the reason, and the next one starts. Start Queue continues it from its newest backup, or starts it over if it has none.
+- **After closing PyTTI or a restart** the queue is still there, with the render from it that was cut off, and waits for Start Queue.
 
 ## Troubleshooting
 
@@ -141,7 +154,7 @@ PyTTI uses CLIP to guide an image generator (Limited Palette, Unlimited Palette 
 
 ## Tests
 
-The tests in `tests/` need no GPU and leave the `python` folder alone. They apply the pytti-core and kornia patches to the pristine pinned packages, run the settings checks behind Save and Start Render on the presets in the repo and on presets that must be accepted or refused, including the 77-token prompt check with CLIP's own tokenizer, and check that the files agree on model names and wheels. They also check where Resume Render continues a run, the summary a render starts with, and which folder each model loads from. GitHub's Download ZIP leaves them out, so clone the repository to run them. Run them from the pytti folder with Python 3.10, in a virtual environment of their own:
+The tests in `tests/` need no GPU and leave the `python` folder alone. They apply the pytti-core and kornia patches to the pristine pinned packages, run the settings checks behind Save and Start Render on the presets in the repo and on presets that must be accepted or refused, including the 77-token prompt check with CLIP's own tokenizer, and check that the files agree on model names and wheels. They also check where Resume Render continues a run, the render queue (with a stand-in for pytti), the summary a render starts with, and which folder each model loads from. GitHub's Download ZIP leaves them out, so clone the repository to run them. Run them from the pytti folder with Python 3.10, in a virtual environment of their own:
 
 ```
 py -3.10 -m venv .venv
@@ -149,7 +162,7 @@ py -3.10 -m venv .venv
 .venv\Scripts\python -m pytest tests
 ```
 
-The first run downloads the wheels `install.bat` installs and kornia, about 105 MB, into `tests\.cache`. Later runs check them against their SHA-256 and take about 10 seconds. `tests\test_mirror.py` checks that every model and wheel is on the Hugging Face mirror with the listed size and SHA-256; add `-m "not mirror"` to leave it out. GitHub Actions runs the tests on every push and pull request (`.github/workflows/tests.yml`), and the mirror check weekly and whenever `app/model_mirror.py` or `install.bat` changes (`mirror.yml`).
+The first run downloads the wheels `install.bat` installs and kornia, about 105 MB, into `tests\.cache`. Later runs check them against their SHA-256 and take about 30 seconds. `tests\test_mirror.py` checks that every model and wheel is on the Hugging Face mirror with the listed size and SHA-256; add `-m "not mirror"` to leave it out. GitHub Actions runs the tests on every push and pull request (`.github/workflows/tests.yml`), and the mirror check weekly and whenever `app/model_mirror.py` or `install.bat` changes (`mirror.yml`).
 
 ## Resources
 

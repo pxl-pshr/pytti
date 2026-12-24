@@ -13,6 +13,9 @@ app/backup/
 app/config/conf/*.yaml
 !app/config/conf/_empty.yaml
 
+# The render queue
+app/config/queue.json
+
 # Python
 __pycache__/
 *.pyc

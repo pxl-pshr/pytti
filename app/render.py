@@ -1,6 +1,6 @@
 """
-Running pytti: starting, stopping and resuming a render, its live log and progress,
-and what it will make and need, shown as it starts.
+Running pytti: starting, stopping and resuming renders, one after another from the queue,
+the live log and progress, and what a render will make and need, shown as it starts.
 """
 import atexit
 import contextlib
@@ -23,9 +23,10 @@ from pathlib import Path
 import yaml
 
 import paths
+import render_queue
 from presets import (
     CONF_FIELDS, CONF_KEYS, PresetError, _clean_path, _num, load_conf, load_defaults, load_yaml,
-    missing_files, preset_risks, save_yaml,
+    missing_files, preset_risks, preset_text, save_yaml,
 )
 
 
@@ -42,6 +43,7 @@ _render_step: int = 0             # current step within tqdm bar
 _render_scene: int = 0            # completed scenes count
 _render_dir: Path | None = None   # Hydra run folder of the current (or last) render
 _render_namespace: str = ""       # file_namespace of that render
+_render_label: str = ""           # its preset's name, and what it changes if it came from the queue
 _scene_prompt_count: int = 0     # how many "Running prompt:" lines we've seen
 _render_end_step: int | None = None  # Video Source: step where the source video runs out
 _render_conf: dict | None = None  # config snapshot for ETA calc
@@ -143,6 +145,10 @@ def _save_render_log():
         (_render_dir / "render.log").write_text(text, encoding="utf-8")
 
 
+# Seconds between a render that failed and the next one in the queue. Closing PyTTI's window
+# ends the render too, and nothing may start in the moment before PyTTI itself ends.
+_PAUSE_AFTER_FAILURE = 3
+
 _ES_CONTINUOUS, _ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
 
 
@@ -179,7 +185,7 @@ def _kill_tree(proc: subprocess.Popen):
 
 
 def _stream_output(proc):
-    global _running, _render_its, _render_step, _render_scene, _scene_prompt_count, _render_end_step, _progress_start, _render_status
+    global _render_its, _render_step, _render_scene, _scene_prompt_count, _render_end_step, _progress_start
     _keep_awake(True)
     last_idx = -1      # index in _log_lines of the latest progress line, if nothing was logged after it
     redrawn = False    # that line ended in a bare \r, so whatever comes next replaces it
@@ -233,23 +239,41 @@ def _stream_output(proc):
     finally:
         try:
             proc.wait()
-            with _proc_lock:
-                if proc is _proc:  # a newer render may have started since this one was stopped
-                    try:
-                        if not _stop_requested:
-                            code = proc.returncode
-                            if code == 0:
-                                _render_status = "Render complete."
-                            else:
-                                _render_status = f"Render ended (exit code {code}).{_blocked_note()}{_resume_offer(_render_dir)}"
-                            _append_summary("RENDER COMPLETE" if code == 0 else f"RENDER ENDED (exit code {code})")
-                            _save_render_log()
-                    finally:
-                        # Even if the summary failed; otherwise Start Render would say "Already running." for good
-                        _running = False
-                        _render_its = 0.0
+            _render_ended(proc)
         finally:
             _keep_awake(False)
+
+
+def _render_ended(proc):
+    """The end of a render: its status, summary and render.log, then the next one in the queue.
+
+    _running stays True until that one has started, so the page keeps following the log. After
+    Stop Render the queue waits.
+    """
+    global _running, _render_its, _render_status
+    code = proc.returncode
+    try:
+        with _proc_lock:
+            if proc is _proc and not _stop_requested:
+                if code == 0:
+                    _render_status = "Render complete."
+                else:
+                    _render_status = f"Render ended (exit code {code}).{_blocked_note()}{_resume_offer(_render_dir)}"
+                _append_summary("RENDER COMPLETE" if code == 0 else f"RENDER ENDED (exit code {code})")
+                _save_render_log()
+        if code and render_queue.in_state("waiting"):
+            time.sleep(_PAUSE_AFTER_FAILURE)
+    finally:
+        with _proc_lock:
+            if proc is _proc:  # a newer render may have started since this one was stopped
+                try:
+                    if not _stop_requested:
+                        _go_on_with_queue(code)
+                finally:
+                    # Even if something failed; otherwise Start Render would say "Already running." for good
+                    if proc is _proc:  # the queue started no other one
+                        _running = False
+                        _render_its = 0.0
 
 
 def _format_eta(seconds: float) -> str:
@@ -348,6 +372,9 @@ def _new_run_dir() -> Path:
 # starts, without changing the preset. Resume Render continues from the newest backup, and
 # with two, one cut off by Stop Render still leaves the one before it.
 MIN_BACKUPS = 2
+# config/conf/_render.yaml: the settings of the render started last. pytti reads its settings
+# only some seconds after it starts, so it gets a copy, and the preset can be changed right away.
+RENDER_CONF = "_render"
 # config/conf/_resume.yaml: the settings of the run Resume Render continues
 RESUME_CONF = "_resume"
 
@@ -361,15 +388,15 @@ def _app_path(path: Path) -> str:
         return path.as_posix()
 
 
-def _launch(run_dir: Path, conf: dict, overrides: list[str], log: list[str], first_step: int = 0,
+def _launch(run_dir: Path, conf: dict, overrides: list[str], log: list[str], label: str, first_step: int = 0,
             log_prefix: str = "") -> str | None:
     """Start pytti on a render into run_dir; a message if it couldn't start. Call with _proc_lock held.
 
-    conf holds the render's settings, for its progress and preview, and log the lines its
-    log starts with. A resumed render starts at first_step, and its render.log adds its
-    log to log_prefix.
+    conf holds the render's settings, for its progress and preview, log the lines its log
+    starts with, and label what the page calls it. A resumed render starts at first_step,
+    and its render.log adds its log to log_prefix.
     """
-    global _proc, _running, _render_its, _render_step, _render_scene, _scene_prompt_count, _render_conf, _render_start, _stop_requested, _summary_appended, _render_dir, _render_namespace, _render_end_step, _progress_start, _render_status, _render_first_step, _log_prefix
+    global _proc, _running, _render_its, _render_step, _render_scene, _scene_prompt_count, _render_conf, _render_start, _stop_requested, _summary_appended, _render_dir, _render_namespace, _render_label, _render_end_step, _progress_start, _render_status, _render_first_step, _log_prefix
     with _log_lock:
         _log_lines[:] = log
     _stop_requested = False
@@ -388,6 +415,7 @@ def _launch(run_dir: Path, conf: dict, overrides: list[str], log: list[str], fir
     _render_dir = run_dir
     # The preset's own value, even if blank: that is the folder pytti saves into
     _render_namespace = str(conf.get("file_namespace", load_defaults().get("file_namespace", "")))
+    _render_label = label
     # UTF-8 output so the pipe decodes the same way whatever the Windows code page;
     # INFO level drops pytti's per-step DEBUG output. torch >= 2.6 refuses to load
     # checkpoints holding pickled objects (VQGAN imagenet's Lightning callbacks) unless
@@ -420,38 +448,49 @@ def _launch(run_dir: Path, conf: dict, overrides: list[str], log: list[str], fir
     return None
 
 
-def start_render(conf_name: str):
+def start_render(conf_name: str) -> str:
+    """Start Render: render a preset now; the message for the status box."""
     with _proc_lock:
         if _running:
             return "Already running."
-        name = conf_name if conf_name.endswith(".yaml") else conf_name + ".yaml"
         try:
-            render_conf = load_conf(name)
+            text = preset_text(conf_name)
         except PresetError as e:
             return str(e)
-        conf_name = conf_name.removesuffix(".yaml")
-        # Choose the run folder ourselves so the preview and summary know where frames go
-        run_dir = _new_run_dir()
-        overrides = [f"conf='{conf_name}'", f"hydra.run.dir='{_app_path(run_dir)}'"]
-        seed = render_conf.get("seed")
-        if re.fullmatch(r"-?\d+", str(seed)):
-            seed_note = f"Seed: {seed}"
-        else:
-            # Pick the random seed here so it can be shown and reused
-            seed = random.randint(0, 2**32 - 1)
-            overrides.append(f"seed={seed}")
-            seed_note = f"Seed: {seed} (random; enter it as the Seed to repeat this render)"
-        # Snapshot config for ETA calculations
-        conf = {**load_defaults(), **render_conf}
-        if _num(conf.get("backups"), 0) < MIN_BACKUPS:
-            overrides.append(f"backups={MIN_BACKUPS}")
-            conf["backups"] = MIN_BACKUPS
-        warnings, summary = preflight(conf)
-        # The preset's name goes in render.log: resuming the run makes Hydra record _resume instead
-        error = _launch(run_dir, conf, overrides, [f"Preset: {conf_name}", seed_note, *summary, *warnings])
-        if error:
-            return error
-    return " ".join(["Render started.", *warnings])
+        name = conf_name.removesuffix(".yaml")
+        return _start(text, f"Preset: {name}", name)[1]
+
+
+def _start(text: str, title: str, label: str) -> tuple[bool, str]:
+    """Render a preset, given as its file's text: (whether it started, the message for the
+    status box). Call with _proc_lock held. title is the first line of its log."""
+    render_conf = yaml.safe_load(text) or {}
+    try:
+        (paths.CONF_DIR / f"{RENDER_CONF}.yaml").write_text(text, encoding="utf-8")
+    except OSError as e:
+        return False, f"Could not write config/conf/{RENDER_CONF}.yaml: {e.strerror or e}."
+    # Choose the run folder ourselves so the preview and summary know where frames go
+    run_dir = _new_run_dir()
+    overrides = [f"conf='{RENDER_CONF}'", f"hydra.run.dir='{_app_path(run_dir)}'"]
+    seed = render_conf.get("seed")
+    if re.fullmatch(r"-?\d+", str(seed)):
+        seed_note = f"Seed: {seed}"
+    else:
+        # Pick the random seed here so it can be shown and reused
+        seed = random.randint(0, 2**32 - 1)
+        overrides.append(f"seed={seed}")
+        seed_note = f"Seed: {seed} (random; enter it as the Seed to repeat this render)"
+    # Snapshot config for ETA calculations
+    conf = {**load_defaults(), **render_conf}
+    if _num(conf.get("backups"), 0) < MIN_BACKUPS:
+        overrides.append(f"backups={MIN_BACKUPS}")
+        conf["backups"] = MIN_BACKUPS
+    warnings, summary = preflight(conf)
+    # The preset's name goes in render.log, as Hydra records _render or _resume instead
+    error = _launch(run_dir, conf, overrides, [title, seed_note, *summary, *warnings], label)
+    if error:
+        return False, error
+    return True, " ".join(["Render started.", *warnings])
 
 
 def _run_settings(run_dir: Path) -> dict | None:
@@ -505,6 +544,10 @@ def _total_steps(conf: dict) -> int:
     return _scene_count(conf) * max(1, int(_num(conf.get("steps_per_scene"), 1)))
 
 
+# How _resume_point ends its answer for a render that has all its frames
+_COMPLETE = "is complete, so there is nothing to resume."
+
+
 def _resume_point(run_dir: Path, settings: dict, delete_damaged: bool = False) -> tuple[int, int, int] | str:
     """(frame, step, frames in all) a stopped render continues from, or why it can't be resumed.
 
@@ -518,7 +561,7 @@ def _resume_point(run_dir: Path, settings: dict, delete_damaged: bool = False) -
         log = ""
     ends = re.findall(r"^RENDER (COMPLETE|STOPPED|ENDED)", log, re.MULTILINE)
     if ends and ends[-1] == "COMPLETE":
-        return f"The render in {where} is complete, so there is nothing to resume."
+        return f"The render in {where} {_COMPLETE}"
     for frame, path in _backups(run_dir, str(settings.get("file_namespace") or "")):
         if not _bak_damaged(path):
             break
@@ -533,7 +576,7 @@ def _resume_point(run_dir: Path, settings: dict, delete_damaged: bool = False) -
     # A Video Source render ends with its clip, at the step its log gave
     total = min([_total_steps(settings)] + [int(step) for step in _VIDEO_END_RE.findall(log)])
     if frame * save_every >= total:
-        return f"The render in {where} is complete, so there is nothing to resume."
+        return f"The render in {where} {_COMPLETE}"
     return frame, max(0, frame * save_every - 1), total // save_every
 
 
@@ -545,43 +588,186 @@ def _resume_offer(run_dir: Path | None) -> str:
 
 
 def resume_render(run_dir: Path, labels: dict) -> str:
-    """Continue a stopped render in its own run folder, from its newest backup and with the
-    settings it was started with. labels name the settings in messages."""
+    """Resume Render: continue a stopped render in its own run folder, from its newest backup
+    and with the settings it was started with. labels name the settings in messages."""
+    with _proc_lock:
+        return "Already running." if _running else _resume(run_dir, labels)[1]
+
+
+def _resume(run_dir: Path, labels: dict) -> tuple[bool, str]:
+    """resume_render's work: (whether it started, the message for the status box). Call with _proc_lock held."""
+    where = _app_path(run_dir)
+    settings = _run_settings(run_dir)
+    if settings is None:
+        return False, f"The render in {where} can't be resumed: its settings, .hydra/config.yaml in its folder, are missing or can't be read."
+    point = _resume_point(run_dir, settings, delete_damaged=True)
+    if isinstance(point, str):
+        return False, point
+    frame, step, frames = point
+    # The checks Start Render makes, on the settings the run was started with
+    problems = _start_problems(settings, labels)
+    if problems:
+        return False, " ".join([f"The render in {where} can't be resumed."] + problems)
+    conf = {key: value for key, value in settings.items() if key != "restore"}
+    conf["backups"] = max(MIN_BACKUPS, int(_num(conf.get("backups"), 0)))
+    try:
+        save_yaml(paths.CONF_DIR / f"{RESUME_CONF}.yaml", conf, header="# @package _global_\n")
+    except OSError as e:
+        return False, f"Could not write config/conf/{RESUME_CONF}.yaml: {e.strerror or e}."
+    # ++ adds restore, or sets it if the composed settings already have it (+ would fail then)
+    overrides = [f"conf='{RESUME_CONF}'", f"hydra.run.dir='{where}'", "++restore=true"]
+    warnings, summary = preflight(conf)
+    try:
+        log_prefix = (run_dir / "render.log").read_text(encoding="utf-8", errors="replace").rstrip("\n") + "\n\n"
+    except OSError:
+        log_prefix = ""
+    resuming = f"Resuming the render in {where} from frame {frame} of {frames}"
+    queued = render_queue.find(where)  # one from the queue that failed or was cut off
+    preset = re.search(r"^Preset: (.+?)(?:, from the queue)?$", log_prefix, re.MULTILINE)
+    label = queued["label"] if queued else preset[1] if preset else ""
+    error = _launch(run_dir, conf, overrides, [f"{resuming} (step {step}).", *summary, *warnings], label, step, log_prefix)
+    if error:
+        return False, error
+    if queued:
+        render_queue.update(queued, state="rendering", reason="")
+    return True, " ".join([f"{resuming}.", *warnings])
+
+
+def _start_problems(settings: dict, labels: dict) -> list[str]:
+    """What stops a render with these settings from starting: missing files, and settings that
+    could run code or that pytti can't evaluate. Worded for the status box."""
+    values = {key: settings.get(key) for key in CONF_FIELDS}
+    extras = {key: value for key, value in settings.items() if key not in CONF_KEYS}
+    try:
+        return missing_files(values, labels, extras) + preset_risks(values, extras, labels)[0]
+    except Exception as e:  # e.g. a list where text belongs, in a file edited by hand
+        return [f"Its settings can't be checked ({type(e).__name__}: {e})."]
+
+
+# ---------------------------------------------------------------------------
+# The queue: render_queue.py holds the list
+# ---------------------------------------------------------------------------
+
+def queue_render(conf_name: str) -> str:
+    """Add to Queue: render a preset, as it is now, after the current render and those already in
+    the queue, or right away if there are none; the message for the status box."""
+    name = conf_name.removesuffix(".yaml")
+    try:
+        text = preset_text(conf_name)
+        conf = {**load_defaults(), **load_conf(conf_name)}
+    except PresetError as e:
+        return str(e)
+    with _proc_lock:
+        nothing_waits = not render_queue.entries
+        _, not_saved = render_queue.add(name, text)
+        if not _running and nothing_waits:
+            return " ".join(filter(None, [_start_next() or _none_started(), not_saved]))
+        waiting = len(render_queue.in_state("waiting"))
+        if not _running:
+            when = "Press Start Queue to start rendering."
+        elif waiting == 1:
+            when = "It starts when the current render is done."
+        else:
+            when = f"It starts after the current render and {waiting - 1} more."
+    warnings, _ = preflight(conf)
+    return " ".join(filter(None, [f"Added {name} to the queue. {when}", *warnings, not_saved]))
+
+
+def start_queue() -> str:
+    """Start Queue: start the first render in the queue, trying those that failed again."""
     with _proc_lock:
         if _running:
             return "Already running."
-        where = _app_path(run_dir)
-        settings = _run_settings(run_dir)
-        if settings is None:
-            return f"The render in {where} can't be resumed: its settings, .hydra/config.yaml in its folder, are missing or can't be read."
-        point = _resume_point(run_dir, settings, delete_damaged=True)
-        if isinstance(point, str):
-            return point
-        frame, step, frames = point
-        # The checks Start Render makes, on the settings the run was started with
-        values = {key: settings.get(key) for key in CONF_FIELDS}
-        extras = {key: value for key, value in settings.items() if key not in CONF_KEYS}
-        problems = missing_files(values, labels, extras) + preset_risks(values, extras, labels)[0]
-        if problems:
-            return " ".join([f"The render in {where} can't be resumed."] + problems)
-        conf = {key: value for key, value in settings.items() if key != "restore"}
-        conf["backups"] = max(MIN_BACKUPS, int(_num(conf.get("backups"), 0)))
-        try:
-            save_yaml(paths.CONF_DIR / f"{RESUME_CONF}.yaml", conf, header="# @package _global_\n")
-        except OSError as e:
-            return f"Could not write config/conf/{RESUME_CONF}.yaml: {e.strerror or e}."
-        # ++ adds restore, or sets it if the composed settings already have it (+ would fail then)
-        overrides = [f"conf='{RESUME_CONF}'", f"hydra.run.dir='{_app_path(run_dir)}'", "++restore=true"]
-        warnings, summary = preflight(conf)
-        try:
-            log_prefix = (run_dir / "render.log").read_text(encoding="utf-8", errors="replace").rstrip("\n") + "\n\n"
-        except OSError:
-            log_prefix = ""
-        resuming = f"Resuming the render in {where} from frame {frame} of {frames}"
-        error = _launch(run_dir, conf, overrides, [f"{resuming} (step {step}).", *summary, *warnings], step, log_prefix)
-        if error:
-            return error
-    return " ".join([f"{resuming}.", *warnings])
+        if not render_queue.entries:
+            return "The queue is empty."
+        for entry in render_queue.in_state("failed"):
+            render_queue.update(entry, state="waiting", reason="")
+        message = _start_next()
+        return _now_rendering(message) if message else _none_started()
+
+
+def remove_from_queue(ids: list[int]) -> str:
+    """Remove: take the renders ticked in the list out of the queue."""
+    with _proc_lock:
+        # One that has started since the page showed the list goes on; Stop Render ends it
+        gone = [entry for entry in render_queue.entries if entry["id"] in (ids or []) and entry["state"] != "rendering"]
+        for entry in gone:
+            render_queue.remove(entry)
+    if not gone:
+        return "Tick the renders to take out of the queue first."
+    return f"Took {len(gone)} render{'s' if len(gone) > 1 else ''} out of the queue."
+
+
+def _now_rendering(message: str) -> str:
+    """The status when the queue has started a render, from the message _start_next gave."""
+    return f"Now rendering from the queue: {_render_label}. {message.removeprefix('Render started.').strip()}".strip()
+
+
+def _none_started() -> str:
+    """The status when no render in the queue could start."""
+    failed = render_queue.in_state("failed")
+    return f"The render couldn't start: {failed[0]['reason']}" if failed else "Nothing in the queue is left to render."
+
+
+def _start_next() -> str | None:
+    """Start the first render that waits in the queue: the message for the status box, None if
+    none could start. One that can't stays in the list as failed. Call with _proc_lock held."""
+    for entry in render_queue.in_state("waiting"):
+        entry["label"] = render_queue.label(entry, _render_conf)
+        started, message = _start_queued(entry)
+        if started:
+            return message
+    return None
+
+
+def _start_queued(entry: dict) -> tuple[bool, str]:
+    """Start a render from the queue: (whether it started, a message). Call with _proc_lock held."""
+    if entry["run"]:
+        # It was cut off or failed: go on from its newest backup, or start over if it has none
+        run_dir = paths.ROOT / entry["run"]
+        started, message = _resume(run_dir, render_queue.labels)
+        if started:
+            return True, message
+        if message.endswith(_COMPLETE):
+            render_queue.remove(entry)
+            return False, message
+        if _resume_offer(run_dir):  # it has one, so starting over would lose its frames
+            render_queue.update(entry, state="failed", reason=message)
+            return False, message
+    # Checked when it was added, but a file can be gone since, and the queue's file can be edited
+    problems = _start_problems(render_queue.settings(entry), render_queue.labels)
+    if problems:
+        started, message = False, " ".join(problems)
+    else:
+        started, message = _start(entry["text"], f"Preset: {entry['label']}, from the queue", entry["label"])
+    if started:
+        render_queue.update(entry, state="rendering", run=_app_path(_render_dir))
+    else:
+        render_queue.update(entry, state="failed", reason=message)
+    return started, message
+
+
+def _go_on_with_queue(code: int):
+    """Note how the render that just ended went, and start the next one in the queue. Call with
+    _proc_lock held."""
+    global _render_status
+    run, label, status = _app_path(_render_dir), _render_label, _render_status
+    frames, time_taken = len(_render_frames()), _format_eta(time.time() - _render_start)
+    queued = render_queue.find(run)
+    if queued and code == 0:
+        render_queue.remove(queued)
+    elif queued:
+        render_queue.update(queued, state="failed", reason=f"exit code {code} after {frames} frames")
+    message = _start_next()
+    if (queued or message) and not (queued and code):  # a failed one is still in the list
+        how = f"{frames} frames in {time_taken}" if code == 0 else f"failed (exit code {code}) after {frames} frames"
+        render_queue.add_finished(f"{run.removeprefix('outputs/')}  {label + ': ' if label else ''}{how}")
+    if message:
+        render_queue.announce(_now_rendering(message))
+        return
+    failed = len(render_queue.in_state("failed"))
+    if failed:  # from status, as a render that couldn't start has cleared _render_status
+        _render_status = f"{status} {failed} render{'s' if failed > 1 else ''} in the queue failed; Start Queue tries again."
 
 
 # ---------------------------------------------------------------------------
@@ -903,8 +1089,18 @@ def stop_render():
         finally:
             _running = False
             _kill_tree(proc)
-    # After the kill, so a backup pytti was still writing counts as cut off
-    return "Render stopped." + _resume_offer(_render_dir)
+        # After the kill, so a backup pytti was still writing counts as cut off
+        message = "Render stopped." + _resume_offer(_render_dir)
+        queued = render_queue.find(_app_path(_render_dir))
+        if queued and message.endswith("stopped."):
+            # It has nothing to resume from, so its settings would be lost
+            render_queue.update(queued, state="waiting", run="")
+            message += " It stays in the queue, as it has no backup to resume from yet."
+        elif queued:
+            render_queue.remove(queued)
+        if waiting := len(render_queue.in_state("waiting")):
+            message += f" Start Queue goes on with the {f'{waiting} renders' if waiting > 1 else 'render'} in the queue."
+        return message
 
 
 # What a render prints when Windows blocks one of its files. Smart App Control blocks files
@@ -928,9 +1124,16 @@ def _blocked_note() -> str:
 
 @atexit.register
 def _stop_render_on_exit():
-    # Once the UI exits nothing drains the render's output, so it would stall; end it too
+    """Once the UI exits nothing drains the render's output, so it would stall; end it too."""
+    global _stop_requested
+    locked = _proc_lock.acquire(timeout=10)  # the next render in the queue may be starting right now
+    _stop_requested = True  # so that no other one starts
     if _proc and _proc.poll() is None:
         _kill_tree(_proc)
+        _append_summary("RENDER STOPPED (PyTTI was closed)")
+        _save_render_log()
+    if locked:
+        _proc_lock.release()
 
 
 def get_log():

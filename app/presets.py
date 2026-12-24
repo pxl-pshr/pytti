@@ -103,6 +103,15 @@ def load_conf(name: str) -> dict:
     raise PresetError(f"Could not read config/conf/{name}: {reason}.")
 
 
+def preset_text(name: str) -> str:
+    """conf/<name> as it is written; PresetError if it can't be read."""
+    load_conf(name)  # says what is wrong with a file that isn't a preset
+    try:
+        return (paths.CONF_DIR / name).read_text(encoding="utf-8")
+    except OSError as e:
+        raise PresetError(f"Could not read config/conf/{name}: {e.strerror or e}.") from None
+
+
 def _conf_mtime(name: str) -> int | None:
     """mtime_ns of conf/<name>; None if it doesn't exist."""
     try:
