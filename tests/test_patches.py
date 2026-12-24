@@ -5,13 +5,19 @@ launch.bat runs the patcher on every start, and a pytti-core patch that stops ap
 stops every launch. Most tests here run a copy of the patcher in a folder laid out like an
 install, with app/ beside python/Lib/site-packages, which holds the files it patches.
 """
+import ast
+import contextlib
 import os
 import shutil
 import stat
 import subprocess
 import sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
+from PIL import Image
 
 import patch_pytti
 from pins import APP
@@ -216,3 +222,44 @@ def test_an_unreadable_file_changes_nothing(install):
     code, output = install.patch()
     assert code == 2, output
     assert install.files() == files
+
+
+@pytest.mark.parametrize("stride, samples", [(1, 0), (1, 1), (2, 3)])
+def test_video_source_reads_each_clip_frame_once(patched, monkeypatch, stride, samples):
+    """Reading an earlier frame restarts ffmpeg, so the patched Transforms.py keeps the clip
+    frames that the motion estimates need again. Runs its animate_video_source, with stand-ins
+    for what needs PyTorch."""
+    module = ast.parse(patched[patch_pytti.PYTTI_TRANSFORMS])
+    functions = [node for node in module.body if getattr(node, "name", None) in ("clip_frame", "animate_video_source")]
+    names = {"Image": Image, "logger": MagicMock(), "torch": SimpleNamespace(no_grad=contextlib.nullcontext)}
+    exec(compile(ast.Module(functions, []), "Transforms.py", "exec"), names)
+    monkeypatch.setitem(sys.modules, "pytti.image_models.pixel", SimpleNamespace(PixelImage=type("PixelImage", (), {})))
+
+    class Clip:
+        """A clip of 30 frames, each filled with its own number."""
+
+        def __init__(self):
+            self.reads = []
+
+        def __len__(self):
+            return 30
+
+        def get_data(self, n):
+            self.reads.append(n)
+            return np.full((8, 6, 3), n, np.uint8)
+
+    clip, steps_per_frame = Clip(), 10
+    flows = [MagicMock(**{"set_flow.return_value": (None, MagicMock())}) for _ in range(samples + 1)]
+    number = lambda image: int(np.asarray(image).max())
+    for move in range(-(-29 // stride)):  # until the target is the last frame, where pytti ends the render
+        names["animate_video_source"](
+            i=(move + 1) * steps_per_frame, img=MagicMock(image_shape=(3, 4)), video_frames=clip, optical_flows=flows,
+            base_name="run", pre_animation_steps=steps_per_frame, frame_stride=stride, steps_per_frame=steps_per_frame,
+            file_namespace="run", reencode_each_frame=True, lock_palette=False, save_every=steps_per_frame,
+            infill_mode="wrap", sampling_mode="bicubic")
+        now = move * stride
+        for back, flow in zip((0, 1, 3, 7), flows):  # flow j starts 2**j - 1 frames back
+            if move >= back:
+                current, following = flow.set_flow.call_args.args[:2]
+                assert (number(current), number(following)) == (now - back * stride, min(now + stride, 29))
+    assert sorted(clip.reads) == sorted({*range(0, 30, stride), 29})

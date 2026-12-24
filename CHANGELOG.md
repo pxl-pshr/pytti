@@ -15,7 +15,7 @@ What changed in each version of PyTTI Portable, newest first.
 
 ### Changed
 
-- Faster renders that need less GPU memory: speed patches for pytti-core and kornia. Palette lookups and cutout sampling do less work and wait less on the GPU, and on GPUs with more than 20 GB the CLIP image encoders run as CUDA graphs. With Gradient Accumulation Steps at 2, a render with the default settings needs about 9 GB of GPU memory instead of about 14 GB.
+- Faster renders that need less GPU memory: speed patches for pytti-core and kornia. With Gradient Accumulation Steps at 2 and otherwise the default settings, steps on an RTX 4090 are about twice as fast as in 1.1.0-beta, and a render needs about 8 GB of GPU memory instead of about 14 GB. The CPU no longer waits for the GPU during a step, palette lookups and cutouts take less work, batch normalization in the RN CLIP models is merged into their convolutions, and on GPUs with more than 20 GB the CLIP image encoders run as CUDA graphs. For each saved frame, Video Source mode no longer restarts ffmpeg to go back in the clip, and tracks long-term motion only when Flow Stabilization is on.
 - Gradient Accumulation Steps defaults to 1 instead of 2: about 25% faster, with the same result, but a render with the default settings needs about 17 GB of GPU memory. On GPUs with less than 24 GB, set it to 2; Start Render warns about it there. Presets keep the value they were saved with.
 - The Gradient Accumulation Steps help text gives the memory used at 1 and 2, and the README has troubleshooting entries for running out of GPU memory and for slow renders.
 - Installing no longer needs Git. pytti-core, AdaBins, GMA, taming-transformers and CLIP install from wheels on PyTTI Portable's Hugging Face mirror, each checked against its SHA-256, instead of from their GitHub repositories. Git is only needed to install with `git clone` and update with `git pull`.
@@ -35,6 +35,8 @@ What changed in each version of PyTTI Portable, newest first.
 ### Fixed
 
 - PyTTI opens behind a proxy set in Windows' settings that can't reach the PC itself, such as some company, school or VPN proxies. Launching stopped with "When localhost is not accessible, a shareable link must be created", or with a connection error. Model downloads still go through the proxy.
+- CLIP's guidance lost small values to rounding. The CLIP models run in 16 bits, where much of the gradient that steers the image became zero: ViT-B/16's pointed 45 to 60 degrees away from the exact direction, and ViT-L/14's about 80, so it hardly guided at all. The gradient is now scaled to fit 16 bits. The same settings give a slightly different picture than before, a little closer to its prompts, with slightly more contrast and detail and slightly less color.
+- Flow Stabilization and Video Source mode track motion more accurately. The motion model got pixel values from 0 to 1 instead of 0 to 255; on known movements its error is now 3 to 5 times smaller.
 - The VQGAN Model help no longer says the wikiart download is unreliable, and gives each model's download size.
 - An audio variable used on its own in a 2D camera move, such as `zoom_x_2d: 'fLo*20'`, stopped the render with "expected scalar type Float but found Double".
 - A preset with `restore: true` stopped the render with an error, since a new render's folder has no backups to restore from. pytti now starts from the beginning with a warning; Resume Render continues a render instead.

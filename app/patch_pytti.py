@@ -9,8 +9,12 @@ moves, the folders models load from), plus model_mirror.py, which fetches models
 from PyTTI Portable's mirror on Hugging Face and picks those folders, and AdaBins'
 torch.hub branch.
 
-Speed patches to pytti-core and kornia leave what a render computes unchanged and cut
-the time the CPU and GPU spend waiting for each other.
+Speed patches to pytti-core and kornia cut the time the CPU and GPU spend waiting for each
+other, and work whose result nothing uses. What a render computes stays the same, apart
+from rounding.
+
+Quality patches to pytti-core keep CLIP's guidance from rounding away and give motion
+tracking its pixels in the range it was trained on.
 
 Run by install.bat and on every launch.bat, so an install picks up new patches
 after `git pull`. Re-running is safe: patches already applied are skipped.
@@ -413,6 +417,15 @@ PYTTI_LOSSORCH_PATCHES = [
         '                f"init image ({params.init_image})",',
         '                f"init image",',
     ),
+    # Speed: Video Source also tracked the motion since earlier frames (Flow Long-term
+    # Samples), which only Flow Stabilization uses, when its weight is 0. The first flow is
+    # always needed: it moves the image.
+    (
+        '            for i in range(params.flow_long_term_samples + 1)\n',
+        '            for i in range(\n'
+        '                1 if str(params.flow_stabilization_weight) == "0" else params.flow_long_term_samples + 1\n'
+        '            )\n',
+    ),
 ]
 
 # ── pytti-core patches: OpticalFlowLossClass.py ──────────────────────────────
@@ -426,6 +439,34 @@ PYTTI_OPTICALFLOW_PATCHES = [
     (
         '            state_dict = torch.load(path, map_location=device)\n',
         '            state_dict = torch.load(path, map_location=device, weights_only=True)\n',
+    ),
+    # Quality: GMA, the motion tracking model, was trained on pixels from 0 to 255 and scales
+    # them itself, but got them from 0 to 1, so it saw two almost black frames. Its error on
+    # known shifts of a video frame is 3 to 5 times smaller with the right range.
+    (
+        '        flow_low, flow_up = GMA(image1, image2, iters=12, test_mode=True)\n',
+        '        flow_low, flow_up = GMA(image1 * 255, image2 * 255, iters=12, test_mode=True)\n',
+    ),
+    # The same for 3D's Flow Stabilization
+    (
+        '        _, flow = GMA(image1, image2, iters=3, test_mode=True)\n',
+        '        _, flow = GMA(image1 * 255, image2 * 255, iters=3, test_mode=True)\n',
+    ),
+    # Speed: emptying PyTorch's GPU memory cache before each motion tracking pass made the
+    # following steps allocate that memory again; it is only kept on GPUs under 12 GB
+    (
+        '            img.load_state_dict(state_dict)\n'
+        '\n'
+        '        gc.collect()\n'
+        '        torch.cuda.empty_cache()\n',
+        '            img.load_state_dict(state_dict)\n'
+        '\n'
+        '        low_vram = torch.cuda.is_available() and (\n'
+        '            torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory < 12 * 2**30\n'
+        '        )\n'
+        '        if low_vram:\n'
+        '            gc.collect()\n'
+        '            torch.cuda.empty_cache()\n',
     ),
 ]
 
@@ -755,6 +796,52 @@ PYTTI_TRANSFORMS_PATCHES = [
         '        .to(device, tensor.dtype)\n'
         '    )\n',
     ),
+    # Speed: for each frame, Video Source reads the clip's next frame and then the current one.
+    # Going back restarts ffmpeg, so the frames that are read again stay in memory.
+    (
+        '    return next_step_pil\n'
+        '\n'
+        '\n'
+        'def animate_video_source(\n',
+        '    return next_step_pil\n'
+        '\n'
+        '\n'
+        'def clip_frame(video_frames, frame_n, size, keep):\n'
+        '    """Frame frame_n of the clip at size. The `keep` latest frames stay in memory."""\n'
+        '    recent = video_frames.__dict__.setdefault("recent_frames", {})\n'
+        '    key = (frame_n, size)\n'
+        '    if key not in recent:\n'
+        '        recent[key] = (\n'
+        '            Image.fromarray(video_frames.get_data(frame_n))\n'
+        '            .convert("RGB")\n'
+        '            .resize(size, Image.LANCZOS)\n'
+        '        )\n'
+        '    frame = recent[key]\n'
+        '    while len(recent) > keep:\n'
+        '        del recent[min(recent)]\n'
+        '    return frame\n'
+        '\n'
+        '\n'
+        'def animate_video_source(\n',
+    ),
+    (
+        '    next_step_pil = (\n'
+        '        Image.fromarray(video_frames.get_data(next_frame_n))\n'
+        '        .convert("RGB")\n'
+        '        .resize(img.image_shape, Image.LANCZOS)\n'
+        '    )\n',
+        '    # the flows below go back up to 2**j - 1 frames from the current one\n'
+        '    keep = min(2 ** (len(optical_flows) - 1), 32) + 1\n'
+        '    next_step_pil = clip_frame(video_frames, next_frame_n, img.image_shape, keep)\n',
+    ),
+    (
+        '        current_step_pil = (\n'
+        '            Image.fromarray(video_frames.get_data(old_frame_n))\n'
+        '            .convert("RGB")\n'
+        '            .resize(img.image_shape, Image.LANCZOS)\n'
+        '        )\n',
+        '        current_step_pil = clip_frame(video_frames, old_frame_n, img.image_shape, keep)\n',
+    ),
 ]
 
 # ── pytti-core patches: image_models/vqgan.py ─────────────────────────────────
@@ -1009,8 +1096,48 @@ PYTTI_DEPTHLOSS_FOLDER_PATCHES = [
 ]
 
 # ── Speed patches: pytti-core ───────────────────────────────────────────────
-# None of these change what a render computes: the same values (or, for the palette
-# gradient, the same sums in a different order), with fewer waits between CPU and GPU.
+# None of these change what a render computes, apart from rounding: the same values (or, for
+# gradients, the same sums in a different order), with less work and fewer waits between CPU
+# and GPU. More of them are with the other patches of LossOrchestratorClass.py,
+# OpticalFlowLossClass.py and Transforms.py above.
+
+# CLIP's folder is patched above
+PYTTI_PERCEPTOR_SPEED_PATCHES = [
+    # CLIP's ResNet encoders (RN50x4 is on by default) normalize each convolution's output with
+    # constants. Folding them into the convolution saves that step, which took a third of
+    # RN50x4's time.
+    (
+        '            for model in clip_models\n'
+        '        ]\n'
+        '\n'
+        '\n'
+        'def free_clip():\n',
+        '            for model in clip_models\n'
+        '        ]\n'
+        '        for perceptor in CLIP_PERCEPTORS:\n'
+        '            merge_batch_norms(perceptor.visual)\n'
+        '\n'
+        '\n'
+        'def merge_batch_norms(visual):\n'
+        '    """Fold a CLIP ResNet encoder\'s batch norms into its convolutions. The ViTs have none."""\n'
+        '    from torch import nn\n'
+        '    from torch.nn.utils.fusion import fuse_conv_bn_eval\n'
+        '\n'
+        '    for module in list(visual.modules()):\n'
+        '        for n in "123":\n'
+        '            conv, bn = getattr(module, f"conv{n}", None), getattr(module, f"bn{n}", None)\n'
+        '            if isinstance(conv, nn.Conv2d) and isinstance(bn, nn.BatchNorm2d):\n'
+        '                setattr(module, f"conv{n}", fuse_conv_bn_eval(conv, bn))\n'
+        '                setattr(module, f"bn{n}", nn.Identity())\n'
+        '        shortcut = getattr(module, "downsample", None)\n'
+        '        if isinstance(shortcut, nn.Sequential) and isinstance(shortcut[-1], nn.BatchNorm2d):\n'
+        '            shortcut[-2] = fuse_conv_bn_eval(shortcut[-2], shortcut[-1])\n'
+        '            shortcut[-1] = nn.Identity()\n'
+        '\n'
+        '\n'
+        'def free_clip():\n',
+    ),
+]
 
 PYTTI_PIXEL = SITE_PACKAGES / "pytti" / "image_models" / "pixel.py"
 
@@ -1075,25 +1202,126 @@ PYTTI_PIXEL_PATCHES = [
         '        order = color_norms.argsort(dim=0)\n'
         '        return torch.gather(pallet, 0, order.unsqueeze(-1).expand(-1, -1, pallet.shape[-1]))\n',
     ),
+    # The weights that turn a color into its brightness went to the GPU anew each time, with
+    # a copy that made the CPU wait for all queued GPU work
+    (
+        'from PIL import Image, ImageOps\n'
+        '\n'
+        '\n'
+        'def break_tensor(tensor):\n',
+        'from PIL import Image, ImageOps\n'
+        '\n'
+        '_BRIGHTNESS_WEIGHTS = {}\n'
+        '\n'
+        '\n'
+        'def brightness_weights(pallet):\n'
+        '    """How much red, green and blue add to a color\'s brightness, sent to pallet\'s device once"""\n'
+        '    key = (pallet.device, pallet.dtype)\n'
+        '    if key not in _BRIGHTNESS_WEIGHTS:\n'
+        '        _BRIGHTNESS_WEIGHTS[key] = pallet.new_tensor([[[0.299, 0.587, 0.114]]])\n'
+        '    return _BRIGHTNESS_WEIGHTS[key]\n'
+        '\n'
+        '\n'
+        'def break_tensor(tensor):\n',
+    ),
+    (
+        '            pallet = input.sort_pallet()\n'
+        '            magic_color = pallet.new_tensor([[[0.299, 0.587, 0.114]]])\n',
+        '            pallet = input.sort_pallet()\n'
+        '            magic_color = brightness_weights(pallet)\n',
+    ),
+    (
+        '        # https://alienryderflex.com/hsp.html\n'
+        '        magic_color = pallet.new_tensor([[[0.299, 0.587, 0.114]]])\n',
+        '        # https://alienryderflex.com/hsp.html\n'
+        '        magic_color = brightness_weights(pallet)\n',
+    ),
 ]
 
 PYTTI_SAMPLERS = SITE_PACKAGES / "pytti" / "Perceptor" / "cutouts" / "samplers.py"
 
 PYTTI_SAMPLERS_PATCHES = [
-    # Each cutout's offset and size went to the GPU as two blocking copies, each making the
-    # CPU wait for all queued GPU work; now one non-blocking copy each per call. The random
-    # draws and the values are unchanged.
+    # Each cutout was its own crop of the image, whose backward builds a gradient the size of
+    # the whole image; a step then summed one per cutout. CutoutPool crops a batch at once and
+    # adds the cutouts' gradients into one. The random draws and the cutouts are unchanged.
     (
-        '        offsets.append(\n'
-        '            torch.as_tensor([[offsetx / side_x, offsety / side_y]]).to(device)\n'
+        '# )\n'
+        '\n'
+        '\n'
+        'def pytti_classic(\n',
+        '# )\n'
+        '\n'
+        '\n'
+        'class CutoutPool(torch.autograd.Function):\n'
+        '    """The boxes (y, x, size) of image, each resized to cut_size, as one batch."""\n'
+        '\n'
+        '    @staticmethod\n'
+        '    def forward(ctx, image, boxes, cut_size):\n'
+        '        ctx.boxes, ctx.image_shape = boxes, image.shape\n'
+        '        return torch.cat(\n'
+        '            [\n'
+        '                F.adaptive_avg_pool2d(image[:, :, y : y + size, x : x + size], cut_size)\n'
+        '                for y, x, size in boxes\n'
+        '            ]\n'
         '        )\n'
-        '        sizes.append(torch.as_tensor([[size / side_x, size / side_y]]).to(device))\n'
-        '    cutouts = augs(torch.cat(cutouts))\n'
-        '    offsets = torch.cat(offsets)\n'
-        '    sizes = torch.cat(sizes)\n',
+        '\n'
+        '    @staticmethod\n'
+        '    def backward(ctx, grad):\n'
+        '        out = grad.new_zeros(ctx.image_shape)\n'
+        '        for (y, x, size), cutout_grad in zip(ctx.boxes, grad.chunk(len(ctx.boxes))):\n'
+        '            box = out[:, :, y : y + size, x : x + size]\n'
+        '            box.add_(torch.ops.aten._adaptive_avg_pool2d_backward(cutout_grad, box))\n'
+        '        return out, None, None\n'
+        '\n'
+        '\n'
+        'def pytti_classic(\n',
+    ),
+    (
+        '    cutouts = []\n'
+        '    offsets = []\n',
+        '    boxes = []\n'
+        '    offsets = []\n',
+    ),
+    (
+        '            cutout = input[:, :, offsety : offsety + size, offsetx : offsetx + size]\n',
+        '            boxes.append((int(offsety), int(offsetx), size))\n',
+    ),
+    (
+        '            cutout = input[\n'
+        '                :,\n'
+        '                :,\n'
+        '                paddingy + offsety : paddingy + offsety + size,\n'
+        '                paddingx + offsetx : paddingx + offsetx + size,\n'
+        '            ]\n',
+        '            boxes.append((paddingy + int(offsety), paddingx + int(offsetx), size))\n',
+    ),
+    # Each cutout's offset and size went to the GPU as two blocking copies, each making the
+    # CPU wait for all queued GPU work; now one non-blocking copy each per call. The second old
+    # text is this patch before CutoutPool.
+    (
+        (
+            (
+                '        cutouts.append(F.adaptive_avg_pool2d(cutout, cut_size))\n'
+                '        offsets.append(\n'
+                '            torch.as_tensor([[offsetx / side_x, offsety / side_y]]).to(device)\n'
+                '        )\n'
+                '        sizes.append(torch.as_tensor([[size / side_x, size / side_y]]).to(device))\n'
+                '    cutouts = augs(torch.cat(cutouts))\n'
+                '    offsets = torch.cat(offsets)\n'
+                '    sizes = torch.cat(sizes)\n'
+            ),
+            (
+                '        cutouts.append(F.adaptive_avg_pool2d(cutout, cut_size))\n'
+                '        offsets.append([offsetx / side_x, offsety / side_y])\n'
+                '        sizes.append([size / side_x, size / side_y])\n'
+                '    cutouts = augs(torch.cat(cutouts))\n'
+                '    offsets = torch.as_tensor(offsets).to(device, non_blocking=True)\n'
+                '    sizes = torch.as_tensor(sizes).to(device, non_blocking=True)\n'
+            ),
+        ),
         '        offsets.append([offsetx / side_x, offsety / side_y])\n'
         '        sizes.append([size / side_x, size / side_y])\n'
-        '    cutouts = augs(torch.cat(cutouts))\n'
+        '    cutouts = augs(CutoutPool.apply(input, boxes, cut_size))\n'
         '    offsets = torch.as_tensor(offsets).to(device, non_blocking=True)\n'
         '    sizes = torch.as_tensor(sizes).to(device, non_blocking=True)\n',
     ),
@@ -1148,9 +1376,87 @@ PYTTI_EMBEDDER_PATCHES = [
         '\n'
         'class HDMultiClipEmbedder(nn.Module):\n',
     ),
+    # Quality: CLIP runs in 16 bits, and the gradients that guide the image were so small there
+    # that much of them rounded away: in a render with the default models ViT-B/16's pointed 45
+    # to 60 degrees off the exact direction, and ViT-L/14's about 80. Now they are scaled up on
+    # their way into the encoder, as PyTorch's GradScaler does for training, and back down after
+    # it, which leaves ViT-B/16 about 3 degrees off and ViT-L/14 about 10.
+    # Speed: torchvision's Normalize sent CLIP's color constants to the GPU for every batch and
+    # read back whether one is 0.
     (
-        '            image_embeds.append(perceptor.encode_image(clip_in).float().unsqueeze(0))\n',
-        '            image_embeds.append(_encode_image(perceptor, clip_in).float().unsqueeze(0))\n',
+        'from .cutouts import samplers as cutouts_samplers\n'
+        '\n'
+        'PADDING_MODES = {\n',
+        'from .cutouts import samplers as cutouts_samplers\n'
+        '\n'
+        '_CLIP_COLORS = {}\n'
+        '\n'
+        '\n'
+        'def _normalize(cutouts):\n'
+        '    """pytti\'s normalize, with the constants sent to the cutouts\' device once"""\n'
+        '    key = (cutouts.device, cutouts.dtype)\n'
+        '    if key not in _CLIP_COLORS:\n'
+        '        _CLIP_COLORS[key] = [\n'
+        '            cutouts.new_tensor(values).view(-1, 1, 1)\n'
+        '            for values in (normalize.mean, normalize.std)\n'
+        '        ]\n'
+        '    mean, std = _CLIP_COLORS[key]\n'
+        '    return cutouts.sub(mean).div_(std)\n'
+        '\n'
+        '\n'
+        'class _ScaleGrad(torch.autograd.Function):\n'
+        '    """x as it is, with its gradient scaled so that the largest value is 256: enough for\n'
+        '    ViT-L/14, whose gradients are the smallest, and far from the 65504 where 16 bits end"""\n'
+        '\n'
+        '    @staticmethod\n'
+        '    def forward(ctx, x, scales):\n'
+        '        ctx.scales = scales\n'
+        '        return x.view_as(x)\n'
+        '\n'
+        '    @staticmethod\n'
+        '    def backward(ctx, grad):\n'
+        '        scale = 256 / grad.abs().amax().clamp_min(1e-12)\n'
+        '        ctx.scales.append(scale)\n'
+        '        return grad * scale, None\n'
+        '\n'
+        '\n'
+        'class _UnscaleGrad(torch.autograd.Function):\n'
+        '    """x as it is, with its gradient scaled back. A cutout whose gradient grew past 16 bits\n'
+        '    all the same is left out of the step."""\n'
+        '\n'
+        '    @staticmethod\n'
+        '    def forward(ctx, x, scales):\n'
+        '        ctx.scales = scales\n'
+        '        return x.view_as(x)\n'
+        '\n'
+        '    @staticmethod\n'
+        '    def backward(ctx, grad):\n'
+        '        return torch.nan_to_num(grad / ctx.scales.pop(), 0, 0, 0), None\n'
+        '\n'
+        '\n'
+        'def _embed(perceptor, clip_in):\n'
+        '    """perceptor.encode_image(clip_in) in 32 bits, with a gradient that fits its 16 bits"""\n'
+        '    scales = []\n'
+        '    embeds = _encode_image(perceptor, _UnscaleGrad.apply(clip_in, scales)).float()\n'
+        '    return _ScaleGrad.apply(embeds, scales)\n'
+        '\n'
+        '\n'
+        'PADDING_MODES = {\n',
+    ),
+    # The second old text is this patch before _embed
+    (
+        (
+            (
+                '            clip_in = normalize(cutouts)\n'
+                '            image_embeds.append(perceptor.encode_image(clip_in).float().unsqueeze(0))\n'
+            ),
+            (
+                '            clip_in = normalize(cutouts)\n'
+                '            image_embeds.append(_encode_image(perceptor, clip_in).float().unsqueeze(0))\n'
+            ),
+        ),
+        '            clip_in = _normalize(cutouts)\n'
+        '            image_embeds.append(_embed(perceptor, clip_in).unsqueeze(0))\n',
     ),
 ]
 
@@ -1277,6 +1583,189 @@ KORNIA_AUG_2D_BASE_PATCHES = [
     ),
 ]
 
+# The augmentations' angles, corners, color factors and constants went to the GPU in copies
+# that each made the CPU wait for all queued GPU work, 29 times per batch of cutouts. Now the
+# CPU goes on, with the same values.
+
+KORNIA_HELPERS = SITE_PACKAGES / "kornia" / "utils" / "helpers.py"
+
+KORNIA_HELPERS_PATCHES = [
+    # torch.linalg.inv and solve wait to check whether the matrix could be inverted. Those of
+    # pytti's augmentations always can: they rotate, move and slightly tilt.
+    (
+        '    return torch.inverse(input.to(dtype)).to(input.dtype)\n',
+        '    return inv_ex(input.to(dtype))[0].to(input.dtype)\n',
+    ),
+    (
+        '    out = torch.linalg.solve(A.to(dtype), B.to(dtype))\n',
+        '    out = torch.linalg.solve_ex(A.to(dtype), B.to(dtype))[0]\n',
+    ),
+]
+
+KORNIA_CONVERSIONS = SITE_PACKAGES / "kornia" / "geometry" / "conversions.py"
+
+KORNIA_CONVERSIONS_PATCHES = [
+    (
+        '    return tensor * pi.to(tensor.device).type(tensor.dtype) / 180.0\n'
+        '\n'
+        '\n'
+        'def pol2cart(rho: Tensor, phi: Tensor) -> Tuple[Tensor, Tensor]:\n',
+        '    return tensor * pi.to(tensor.device, non_blocking=True).type(tensor.dtype) / 180.0\n'
+        '\n'
+        '\n'
+        'def pol2cart(rho: Tensor, phi: Tensor) -> Tuple[Tensor, Tensor]:\n',
+    ),
+    (
+        '    src_norm_trans_src_pix: Tensor = normal_transform_pixel(src_h, src_w).to(dst_pix_trans_src_pix)\n'
+        '\n'
+        '    src_pix_trans_src_norm = _torch_inverse_cast(src_norm_trans_src_pix)\n'
+        '    dst_norm_trans_dst_pix: Tensor = normal_transform_pixel(dst_h, dst_w).to(dst_pix_trans_src_pix)\n',
+        '    src_norm_trans_src_pix: Tensor = normal_transform_pixel(src_h, src_w).to(dst_pix_trans_src_pix, non_blocking=True)\n'
+        '\n'
+        '    src_pix_trans_src_norm = _torch_inverse_cast(src_norm_trans_src_pix)\n'
+        '    dst_norm_trans_dst_pix: Tensor = normal_transform_pixel(dst_h, dst_w).to(dst_pix_trans_src_pix, non_blocking=True)\n',
+    ),
+]
+
+KORNIA_AFFINE = SITE_PACKAGES / "kornia" / "augmentation" / "_2d" / "geometric" / "affine.py"
+
+KORNIA_AFFINE_PATCHES = [
+    (
+        '            as_tensor(params["translations"], device=input.device, dtype=input.dtype),\n'
+        '            as_tensor(params["center"], device=input.device, dtype=input.dtype),\n'
+        '            as_tensor(params["scale"], device=input.device, dtype=input.dtype),\n'
+        '            as_tensor(params["angle"], device=input.device, dtype=input.dtype),\n'
+        '            deg2rad(as_tensor(params["shear_x"], device=input.device, dtype=input.dtype)),\n'
+        '            deg2rad(as_tensor(params["shear_y"], device=input.device, dtype=input.dtype)),\n',
+        '            params["translations"].to(input.device, input.dtype, non_blocking=True),\n'
+        '            params["center"].to(input.device, input.dtype, non_blocking=True),\n'
+        '            params["scale"].to(input.device, input.dtype, non_blocking=True),\n'
+        '            params["angle"].to(input.device, input.dtype, non_blocking=True),\n'
+        '            deg2rad(params["shear_x"].to(input.device, input.dtype, non_blocking=True)),\n'
+        '            deg2rad(params["shear_y"].to(input.device, input.dtype, non_blocking=True)),\n',
+    ),
+]
+
+KORNIA_PERSPECTIVE = SITE_PACKAGES / "kornia" / "augmentation" / "_2d" / "geometric" / "perspective.py"
+
+KORNIA_PERSPECTIVE_PATCHES = [
+    (
+        '        return get_perspective_transform(params["start_points"].to(input), params["end_points"].to(input))\n',
+        '        return get_perspective_transform(\n'
+        '            params["start_points"].to(input, non_blocking=True), params["end_points"].to(input, non_blocking=True)\n'
+        '        )\n',
+    ),
+]
+
+KORNIA_FLIP = SITE_PACKAGES / "kornia" / "augmentation" / "_2d" / "geometric" / "horizontal_flip.py"
+
+KORNIA_FLIP_PATCHES = [
+    (
+        '        flip_mat: Tensor = tensor([[-1, 0, w - 1], [0, 1, 0], [0, 0, 1]], device=input.device, dtype=input.dtype)\n',
+        '        flip_mat: Tensor = tensor([[-1, 0, w - 1], [0, 1, 0], [0, 0, 1]], dtype=input.dtype)\n'
+        '        flip_mat = flip_mat.to(input.device, non_blocking=True)\n',
+    ),
+]
+
+KORNIA_ADJUST = SITE_PACKAGES / "kornia" / "enhance" / "adjust.py"
+
+KORNIA_ADJUST_PATCHES = [
+    (
+        '    elif isinstance(factor, Tensor):\n'
+        '        factor = factor.to(image.device, image.dtype)\n'
+        '\n'
+        '    # make factor broadcastable\n'
+        '    while len(factor.shape) != len(image.shape):\n'
+        '        factor = factor[..., None]\n'
+        '\n'
+        '    # shift pixel values\n'
+        '    img_adjust: Tensor = image * factor\n',
+        '    elif isinstance(factor, Tensor):\n'
+        '        factor = factor.to(image.device, image.dtype, non_blocking=True)\n'
+        '\n'
+        '    # make factor broadcastable\n'
+        '    while len(factor.shape) != len(image.shape):\n'
+        '        factor = factor[..., None]\n'
+        '\n'
+        '    # shift pixel values\n'
+        '    img_adjust: Tensor = image * factor\n',
+    ),
+    (
+        '    elif isinstance(factor, Tensor):\n'
+        '        factor = factor.to(image.device, image.dtype)\n'
+        '\n'
+        '    # make factor broadcastable\n'
+        '    while len(factor.shape) != len(image.shape):\n'
+        '        factor = factor[..., None]\n'
+        '\n'
+        '    x_other: Tensor = rgb_to_grayscale(image)\n',
+        '    elif isinstance(factor, Tensor):\n'
+        '        factor = factor.to(image.device, image.dtype, non_blocking=True)\n'
+        '\n'
+        '    # make factor broadcastable\n'
+        '    while len(factor.shape) != len(image.shape):\n'
+        '        factor = factor[..., None]\n'
+        '\n'
+        '    x_other: Tensor = rgb_to_grayscale(image)\n',
+    ),
+    (
+        '        factor = torch.as_tensor(factor)\n'
+        '\n'
+        '    factor = factor.to(image.device, image.dtype)\n',
+        '        factor = torch.as_tensor(factor)\n'
+        '\n'
+        '    factor = factor.to(image.device, image.dtype, non_blocking=True)\n',
+    ),
+    (
+        '    if isinstance(factor, float):\n'
+        '        # TODO: figure out how to create later a tensor without importing torch\n'
+        '        factor = torch.as_tensor(factor, device=image.device, dtype=image.dtype)\n'
+        '    elif isinstance(factor, Tensor):\n'
+        '        factor = factor.to(image.device, image.dtype)\n'
+        '\n'
+        '    # make factor broadcastable\n'
+        '    while len(factor.shape) != len(image.shape):\n'
+        '        factor = factor[..., None]\n'
+        '\n'
+        '    KORNIA_CHECK(any(factor >= 0), "Contrast factor must be positive.")\n'
+        '\n'
+        '    if image.shape[-3] == 3:\n',
+        '    # PyTTI Portable: checked before the factors go to the GPU\n'
+        '    KORNIA_CHECK(any(torch.as_tensor(factor).reshape(-1) >= 0), "Contrast factor must be positive.")\n'
+        '\n'
+        '    if isinstance(factor, float):\n'
+        '        # TODO: figure out how to create later a tensor without importing torch\n'
+        '        factor = torch.as_tensor(factor, device=image.device, dtype=image.dtype)\n'
+        '    elif isinstance(factor, Tensor):\n'
+        '        factor = factor.to(image.device, image.dtype, non_blocking=True)\n'
+        '\n'
+        '    # make factor broadcastable\n'
+        '    while len(factor.shape) != len(image.shape):\n'
+        '        factor = factor[..., None]\n'
+        '\n'
+        '    if image.shape[-3] == 3:\n',
+    ),
+]
+
+KORNIA_GRAY = SITE_PACKAGES / "kornia" / "color" / "gray.py"
+
+KORNIA_GRAY_PATCHES = [
+    (
+        '            rgb_weights = torch.tensor([0.299, 0.587, 0.114], device=image.device, dtype=image.dtype)\n',
+        '            rgb_weights = torch.tensor([0.299, 0.587, 0.114], dtype=image.dtype)\n'
+        '            rgb_weights = rgb_weights.to(image.device, non_blocking=True)\n',
+    ),
+]
+
+KORNIA_HSV = SITE_PACKAGES / "kornia" / "color" / "hsv.py"
+
+KORNIA_HSV_PATCHES = [
+    (
+        '    one: torch.Tensor = torch.tensor(1.0, device=image.device, dtype=image.dtype)\n',
+        '    one: torch.Tensor = torch.tensor(1.0, dtype=image.dtype).to(image.device, non_blocking=True)\n',
+    ),
+]
+
 # ── Files added to pytti-core ───────────────────────────────────────────────
 
 # (source next to this script, destination in pytti-core, label); copied whenever the
@@ -1304,7 +1793,7 @@ TARGETS = [
     (PYTTI_TRANSFORMS, PYTTI_TRANSFORMS_PATCHES, "Transforms.py"),
     (PYTTI_VQGAN, PYTTI_VQGAN_PATCHES, "vqgan.py"),
     (ADABINS_UNET, ADABINS_UNET_PATCHES, "unet_adaptive_bins.py"),
-    (PYTTI_PERCEPTOR, PYTTI_PERCEPTOR_PATCHES, "Perceptor/__init__.py"),
+    (PYTTI_PERCEPTOR, PYTTI_PERCEPTOR_PATCHES + PYTTI_PERCEPTOR_SPEED_PATCHES, "Perceptor/__init__.py"),
     (PYTTI_PIXEL, PYTTI_PIXEL_PATCHES, "pixel.py"),
     (PYTTI_SAMPLERS, PYTTI_SAMPLERS_PATCHES, "samplers.py"),
     (PYTTI_EMBEDDER, PYTTI_EMBEDDER_PATCHES, "Embedder.py"),
@@ -1318,6 +1807,14 @@ OPTIONAL_TARGETS = [
     (KORNIA_AUG_BASE, KORNIA_AUG_BASE_PATCHES, "kornia augmentation/base.py"),
     (KORNIA_AUG_2D_BASE, KORNIA_AUG_2D_BASE_PATCHES, "kornia augmentation/_2d/base.py"),
     (KORNIA_ERASING, KORNIA_ERASING_PATCHES, "kornia augmentation/_2d/intensity/erasing.py"),
+    (KORNIA_HELPERS, KORNIA_HELPERS_PATCHES, "kornia utils/helpers.py"),
+    (KORNIA_CONVERSIONS, KORNIA_CONVERSIONS_PATCHES, "kornia geometry/conversions.py"),
+    (KORNIA_AFFINE, KORNIA_AFFINE_PATCHES, "kornia augmentation/_2d/geometric/affine.py"),
+    (KORNIA_PERSPECTIVE, KORNIA_PERSPECTIVE_PATCHES, "kornia augmentation/_2d/geometric/perspective.py"),
+    (KORNIA_FLIP, KORNIA_FLIP_PATCHES, "kornia augmentation/_2d/geometric/horizontal_flip.py"),
+    (KORNIA_ADJUST, KORNIA_ADJUST_PATCHES, "kornia enhance/adjust.py"),
+    (KORNIA_GRAY, KORNIA_GRAY_PATCHES, "kornia color/gray.py"),
+    (KORNIA_HSV, KORNIA_HSV_PATCHES, "kornia color/hsv.py"),
 ]
 
 # ── Apply patches ───────────────────────────────────────────────────────────
