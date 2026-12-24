@@ -202,14 +202,14 @@ def test_a_full_disk(preflight, monkeypatch):
 
 
 @pytest.mark.parametrize("gpu_gb, accumulation, warned", [
-    pytest.param(15.99, 1, True, id="1 on a 16 GB GPU"),
-    pytest.param(19.99, 1, True, id="1 on a 20 GB GPU"),
-    pytest.param(23.99, 1, False, id="1 on a 24 GB GPU"),
-    pytest.param(15.99, 2, False, id="2 on a 16 GB GPU"),
+    pytest.param(7.99, 1, True, id="1 on an 8 GB GPU"),
+    pytest.param(11.99, 1, True, id="1 on a 12 GB GPU"),
+    pytest.param(15.99, 1, False, id="1 on a 16 GB GPU"),
+    pytest.param(11.99, 2, False, id="2 on a 12 GB GPU"),
     pytest.param(None, 1, False, id="GPU memory unknown"),
 ])
 def test_gradient_accumulation_on_a_small_gpu(preflight, monkeypatch, gpu_gb, accumulation, warned):
-    """1 needs about 17 GB with the default settings, 2 about 9 GB, with the same result."""
+    """1 needs about 14 GB with the default settings, 2 about 8 GB, with the same result."""
     monkeypatch.setattr(render, "_largest_gpu_gb", lambda: gpu_gb)
     warnings, _ = preflight(gradient_accumulation_steps=accumulation, animation_mode="2D", steps_per_scene=100, scenes="a")
     found = [line for line in warnings if line.startswith("Gradient Accumulation Steps is 1")]

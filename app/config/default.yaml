@@ -157,5 +157,5 @@ models_parent_dir: ${user_cache:}
 ### Performance tuning ###
 ##########################
 
-gradient_accumulation_steps: 1  # fastest; 2 gives the same result with about 9 GB of GPU memory instead of 17, for GPUs under 24 GB
+gradient_accumulation_steps: 2  # fastest in tests, with about 8 GB of GPU memory; 5 gives the same result with about 5 GB, and 1 needs about 14 GB
 device: 0

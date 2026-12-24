@@ -592,9 +592,9 @@ def resume_render(run_dir: Path, labels: dict) -> str:
 _PNG_BYTES_PER_PIXEL = 3 * 0.65
 _mirror = None  # app/model_mirror.py once loaded; False if it can't be
 # GPU memory in GB a render with the default settings needs at Gradient Accumulation Steps
-# 1 and at 2, and the GPU size below which 1 may not fit (24 GB cards report a bit less)
-_GAS_1_GB, _GAS_2_GB = 17, 9
-_GAS_1_MIN_GPU_GB = 23
+# 1 and at 2, and the GPU size below which 1 may not fit (16 GB cards report a bit less)
+_GAS_1_GB, _GAS_2_GB = 14, 8
+_GAS_1_MIN_GPU_GB = 15
 _gpu_gb = None  # memory of the largest GPU in GB once read; False if it can't be
 
 
@@ -841,7 +841,7 @@ def _preflight(conf: dict) -> tuple[list[str], list[str]]:
         if size > free:
             warnings.append(f"The render needs about {_size_text(size)} on {drive}, which has only {_size_text(free)} free.")
 
-    # 1 needs about twice the GPU memory of 2, for the same result
+    # 1 needs much more GPU memory than 2, for the same result
     if int(_num(conf.get("gradient_accumulation_steps"), 1)) == 1 and (gpu := _largest_gpu_gb()) and gpu < _GAS_1_MIN_GPU_GB:
         warnings.append(f"Gradient Accumulation Steps is 1, which needs about {_GAS_1_GB} GB of GPU memory with the default "
                         f"settings, and this PC's GPU has {gpu:.0f} GB. If the render runs out of memory or slows down, "
