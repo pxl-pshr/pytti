@@ -693,6 +693,28 @@ def _unknown_key_notes(data: dict) -> list[str]:
     return [f"Unknown settings, ignored by pytti: {', '.join(unknown)}."] if unknown else []
 
 
+def early_save(animation_mode, steps_per_frame, pre_animation_steps, save_every) -> tuple[str, int] | None:
+    """Why each frame would be saved before it has had all its steps, worded for the UI, and
+    the Pre-animation Steps that fixes it; None if nothing needs fixing.
+
+    pytti saves a frame every save_every steps (every steps_per_frame if that is 0), counted
+    from the first step, but moves the camera or clip every steps_per_frame steps counted from
+    pre_animation_steps. A frame is most refined when it is saved right before a move.
+    """
+    per_frame, pre, save_every = (int(_num(value, 0)) for value in (steps_per_frame, pre_animation_steps, save_every))
+    if animation_mode in (None, False, "off") or per_frame < 1 or pre < 0:
+        return None
+    if save_every > 0 and save_every % per_frame:
+        return None  # saves frames between moves as well, which no pre_animation_steps lines up
+    # Steps from a move to the next save. In a step that does both, the save comes first, so
+    # that frame has had all of the steps since the move before.
+    steps = per_frame - 1 - pre % per_frame or per_frame
+    if steps >= per_frame - 1:
+        return None
+    return (f"Each frame is saved after {steps} of its {per_frame} steps, because Pre-animation Steps ({pre}) "
+            f"isn't a multiple of Steps per Frame ({per_frame})."), (pre // per_frame + 1) * per_frame
+
+
 def _conf_notes(data: dict) -> list[str]:
     """Fix settings pytti can't run with and explain anything that won't behave as expected."""
     notes = []
@@ -703,10 +725,9 @@ def _conf_notes(data: dict) -> list[str]:
         if int(data.get("backups") or 0) < needed:
             data["backups"] = needed
             notes.append(f"Backups raised to {needed} for long-term optical flow.")
-    spf, pre = int(data["steps_per_frame"]), int(data["pre_animation_steps"])
-    if data.get("animation_mode") != "off" and int(data.get("save_every") or 0) <= 0 and spf > 0 and pre % spf:
-        # Frames are saved every steps_per_frame steps from step 0, camera moves start at pre_animation_steps
-        notes.append(f"Tip: make Pre-animation Steps a multiple of Steps per Frame ({spf}) so each frame is saved fully refined.")
+    early = early_save(data.get("animation_mode"), data["steps_per_frame"], data["pre_animation_steps"], data.get("save_every"))
+    if early:
+        notes.append(f"{early[0]} Set Pre-animation Steps to {early[1]} to save frames fully refined.")
     scenes = [scene for scene in str(data.get("scenes") or "").split("||") if scene.strip()]
     interpolation, per_scene = int(data.get("interpolation_steps") or 0), int(data["steps_per_scene"])
     if len(scenes) > 1 and interpolation > per_scene:

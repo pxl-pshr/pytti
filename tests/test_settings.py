@@ -15,11 +15,13 @@ import ui
 
 @pytest.fixture(scope="module")
 def form():
-    """The UI's Load Config callback, and the labels of the fields it fills."""
+    """The UI's callbacks by name, its Load Config callback, and the settings' fields and labels."""
     demo = ui.make_ui()
-    load = next(fn for fn in demo.fns.values() if fn.name == "load_existing")
-    fields = load.outputs[:len(presets.CONF_FIELDS)]  # the settings come first, in CONF_FIELDS order
-    return SimpleNamespace(load_existing=load.fn, labels={key: field.label for key, field in zip(presets.CONF_FIELDS, fields)})
+    callbacks = {fn.name: fn for fn in demo.fns.values()}
+    load = callbacks["load_existing"]
+    fields = dict(zip(presets.CONF_FIELDS, load.outputs))  # the settings come first, in CONF_FIELDS order
+    return SimpleNamespace(callbacks=callbacks, load_existing=load.fn, fields=fields,
+                           labels={key: field.label for key, field in fields.items()})
 
 
 @pytest.fixture
@@ -310,6 +312,62 @@ def test_conf_notes(load):
 
     notes = presets._conf_notes({**presets.build_conf_dict(**values), "scnes": "a forest"})
     assert any("scnes (did you mean scenes?)" in note for note in notes)
+
+
+def steps_before_each_save(pre, per_frame, save_every):
+    """The steps each saved frame has had since the camera or clip moved, going through a render
+    as pytti does: a step first saves a frame, then moves, then refines the image."""
+    steps, saved = None, set()
+    for i in range(pre + 4 * max(per_frame, save_every)):
+        if steps is not None and (i + 1) % save_every == 0:
+            saved.add(steps)
+        if i >= pre and (i - pre) % per_frame == 0:
+            steps = 0
+        if steps is not None:
+            steps += 1
+    return saved
+
+
+@pytest.mark.parametrize("per_frame", [1, 2, 7, 80])
+@pytest.mark.parametrize("frames_per_save", [0, 1, 3])  # save_every in frames; 0 saves every frame too
+def test_early_save(per_frame, frames_per_save):
+    """The warning names the steps each frame gets, and its Pre-animation Steps gives them all."""
+    save_every = frames_per_save * per_frame
+    for pre in range(3 * per_frame):
+        (steps,) = steps_before_each_save(pre, per_frame, save_every or per_frame)
+        early = presets.early_save("3D", per_frame, pre, save_every)
+        if steps >= per_frame - 1:
+            assert early is None, pre
+            continue
+        warning, fix = early
+        assert f"after {steps} of its {per_frame} steps, because Pre-animation Steps ({pre})" in warning
+        assert pre < fix < pre + per_frame
+        assert steps_before_each_save(fix, per_frame, save_every or per_frame) == {per_frame - 1}
+        assert presets.early_save("3D", per_frame, fix, save_every) is None
+
+
+@pytest.mark.parametrize("settings", [
+    pytest.param(("off", 80, 50, 0), id="nothing moves"),
+    pytest.param(("3D", 80, 50, 40), id="also saves frames between moves"),
+    pytest.param(("3D", None, None, None), id="empty fields"),
+])
+def test_no_early_save_warning(settings):
+    assert presets.early_save(*settings) is None
+
+
+def test_the_run_tab_warns_about_early_saves(form):
+    """The warning above Start Render follows the settings it depends on, and its button changes
+    Pre-animation Steps only."""
+    show, fix = form.callbacks["show_early_save"], form.callbacks["fix_early_save"]
+    inputs = [form.fields[key] for key in ("animation_mode", "steps_per_frame", "pre_animation_steps", "save_every")]
+    assert show.inputs == fix.inputs == inputs
+    assert sorted(show.targets) == sorted((field._id, "change") for field in inputs)
+    assert fix.outputs[0] is form.fields["pre_animation_steps"]
+
+    row, warning, button = show.fn("Video Source", 80, 50, 0)
+    assert row.visible and "after 29 of its 80 steps" in warning and button.value == "Set Pre-animation Steps to 80"
+    assert fix.fn("Video Source", 80, 50, 0)[0] == 80
+    assert not show.fn("Video Source", 80, 80, 0)[0].visible
 
 
 def test_references_are_resolved():

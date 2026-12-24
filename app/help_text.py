@@ -39,7 +39,7 @@ TIPS = {
     "steps_per_scene": "Total optimization steps for the whole scene. More = longer render, more developed image.",
     "steps_per_frame": "Optimization steps before advancing to the next animation frame.",
     "interpolation_steps": "Steps used to blend between scenes during a transition.",
-    "pre_animation_steps": "Steps run before any camera movement starts. Lets the image develop first.",
+    "pre_animation_steps": "Steps run before any camera movement starts. Lets the image develop first. Best a multiple of Steps per Frame.",
     "cutouts": "Number of random crops used per CLIP evaluation. More = richer gradients, slower.",
     "cut_pow": "Controls cutout size distribution. Higher = more small crops (fine detail).",
     "learning_rate": "Optimizer step size. Leave blank for auto (0.02 for the palette models, about 0.1 for VQGAN). Lower = more stable but slower.",
@@ -111,7 +111,7 @@ HELP_SECTIONS = [
         ("steps_per_scene", "Total optimization steps per scene. Frames generated = <code>steps_per_scene / steps_per_frame</code>. Keep it at least <code>interpolation_steps</code>, or the crossfade into the next scene never finishes. More steps = more refined image and more frames.", "number"),
         ("steps_per_frame", "Optimization steps between each animation frame. Lower = more frames (smoother video) but less refinement per frame.", "number"),
         ("interpolation_steps", "Steps for smooth crossfade between scenes (using <code>||</code> separator). Uses linear interpolation in CLIP semantic space. Set to <code>0</code> to cut between scenes instantly.", "number"),
-        ("pre_animation_steps", "Steps to run before any camera movement begins. Lets the image develop from noise before motion starts.", "number"),
+        ("pre_animation_steps", "Steps to run before any camera movement begins. Lets the image develop from noise before motion starts. Keep it a multiple of <code>steps_per_frame</code> (see <code>save_every</code>).", "number"),
     ]),
     ("CLIP & Optimization", [
         ("cutouts", "Number of random crops (glimpses) per CLIP evaluation. More cutouts = richer gradients and better quality, but slower and less VRAM-efficient. 40–60 is typical.", "number"),
@@ -159,7 +159,7 @@ HELP_SECTIONS = [
     ("Output", [
         ("file_namespace", "Name for the frame files and their folder. Each render gets its own timestamped folder, <code>app/outputs/&lt;date&gt;/&lt;time&gt;/images_out/&lt;namespace&gt;/</code>, so earlier renders are never overwritten.", "string"),
         ("frames_per_second", "Playback FPS for the final video — also controls how <code>t</code> is scaled in motion expressions. 12–15 for dreamy, 24–30 for smooth.", "number"),
-        ("save_every", "Save a PNG frame every N optimization steps. <strong>0 = auto-match steps_per_frame</strong> (recommended). Set a value manually to override. Keep <code>pre_animation_steps</code> a multiple of <code>steps_per_frame</code> so each frame is saved right before the camera moves, when it's most refined.", "number"),
+        ("save_every", "Save a PNG frame every N optimization steps. <strong>0 = auto-match steps_per_frame</strong> (recommended). Set a value manually to override. Keep <code>pre_animation_steps</code> a multiple of <code>steps_per_frame</code> so each frame is saved right before the camera moves, when it's most refined; the Run tab warns when it isn't.", "number"),
         ("display_every", "Has no visible effect in this UI: pytti reports losses only at debug level, which the live log leaves out. The Latest Frame preview updates whenever a frame is saved (see <code>save_every</code>).", "number"),
         ("backups", "Number of rolling <code>.bak</code> backup files each run keeps in its <code>backup</code> folder, holding the image model's state at the latest saved frames. Resume Render continues a stopped or failed render from the newest one, so renders keep at least 2: a lower value is raised when the render starts, without changing the preset. Each takes about <code>(palettes + 1) × width × height × 4</code> bytes with Limited Palette, about 20 MB at 512x512, and much less with the other image models. Video Source mode also reloads earlier frames from these for optical flow and needs at least <code>2^flow_long_term_samples + 1</code>; lower values are raised automatically.", "number"),
         ("breath_mode", "When enabled, saved frames linearly crossfade from the <code>init_image</code> to the CLIP-optimized output. Frame 1 is nearly 100% the init image; the final frame is 100% optimized. Requires <code>init_image</code> to be set. Works with all animation modes, but looks best with little or no camera motion: the init image stays still while the camera moves.", "bool"),

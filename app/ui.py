@@ -77,7 +77,7 @@ from presets import (
     ANIMATION_MODES, BORDER_MODES, CHOICES, CONF_FIELDS, CONF_KEYS, DEFAULTS_CHOICE,
     IMAGE_MODELS, INFILL_MODES, PresetError, SAMPLING_MODES, VQGAN_MODELS, _LEGACY_VQGAN_NAMES,
     _changed_on_disk, _conf_mtime, _conf_name, _listed_name, _not_loaded_here, _num,
-    _resolve_references, _unknown_key_notes, conf_problems, load_choices, load_conf,
+    _resolve_references, _unknown_key_notes, conf_problems, early_save, load_choices, load_conf,
     load_defaults, long_prompts, missing_files, preset_base, preset_risks, write_conf,
 )
 import render
@@ -239,6 +239,8 @@ p, .prose p { color: #5fa8be !important; }
 
 /* === TOOLTIPS === */
 .info { color: #ff6d00 !important; font-size: 0.7rem !important; }
+
+.warning p { color: #ff6d00 !important; font-size: 0.85rem !important; }
 
 /* === LOG / MONO OUTPUTS === */
 #log-box textarea { color: #39ff14 !important; background: #020a10 !important; font-size: 0.75rem !important; }
@@ -472,6 +474,10 @@ def make_ui():
                     refresh_configs_btn = gr.Button("↻", variant="secondary", scale=0, min_width=36, elem_classes=["btn-sm"])
                     load_btn = gr.Button("Load", variant="secondary", scale=0, min_width=70, elem_classes=["btn-sm"])
                     save_btn = gr.Button("Save", variant="secondary", scale=0, min_width=70, elem_classes=["btn-sm"])
+                # Shown by show_early_save when frames would be saved early
+                with gr.Row(visible=False) as early_save_row:
+                    early_save_note = gr.Markdown(elem_classes=["warning"])
+                    early_save_btn = gr.Button(variant="secondary", scale=0, min_width=400, elem_classes=["btn-sm"])
                 with gr.Row():
                     run_btn = gr.Button("Start Render", variant="primary", scale=2)
                     resume_btn = gr.Button("Resume Render", variant="secondary", scale=1)
@@ -611,6 +617,19 @@ def make_ui():
             saved = [f"Saved to config/conf/{filename}."]
             return gr.Dropdown(choices=load_choices()), " ".join(saved + status), (filename, _conf_mtime(filename), None)
 
+        def show_early_save(*settings):
+            """Show or hide the warning above Start Render that frames would be saved early."""
+            early = early_save(*settings)
+            if early is None:
+                return gr.Row(visible=False), gr.skip(), gr.skip()
+            return gr.Row(visible=True), early[0], gr.Button(f"Set Pre-animation Steps to {early[1]}")
+
+        def fix_early_save(*settings):
+            early = early_save(*settings)
+            if early is None:
+                return gr.skip(), gr.skip()
+            return early[1], f"Pre-animation Steps is now {early[1]}. Save or Start Render saves it to the preset."
+
         def _live_view(namespace, running):
             """Log, latest frame, progress and timer, all from one reading of whether the render runs."""
             progress = (_get_eta() or "Starting...") if running else ""
@@ -744,6 +763,12 @@ def make_ui():
         # It also resets every field to default.yaml's values and empties Config Name; bring
         # back the preset last loaded or saved, as it is on disk
         demo.load(fn=lambda: load_existing(_last_preset), outputs=load_outputs)
+
+        early_save_inputs = [animation_mode, steps_per_frame, pre_animation_steps, save_every]
+        # .change fires when a preset is loaded too
+        gr.on([field.change for field in early_save_inputs], fn=show_early_save, inputs=early_save_inputs,
+              outputs=[early_save_row, early_save_note, early_save_btn], show_progress="hidden", trigger_mode="always_last")
+        early_save_btn.click(fn=fix_early_save, inputs=early_save_inputs, outputs=[pre_animation_steps, status_box])
 
         # Encode video callbacks
         encode_refresh_btn.click(fn=refresh_encode_list, inputs=[encode_choice], outputs=[encode_run_dropdown])
