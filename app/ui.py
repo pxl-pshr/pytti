@@ -81,7 +81,7 @@ from presets import (
     load_defaults, long_prompts, missing_files, preset_base, preset_risks, write_conf,
 )
 import render
-from render import _get_eta, get_log, resume_render, start_render, stop_render
+from render import _get_eta, get_log, low_fps, resume_render, start_render, stop_render
 from runs import _newest_run, encode_video, get_encodable_runs, get_latest_frame, run_fps
 
 
@@ -241,6 +241,8 @@ p, .prose p { color: #5fa8be !important; }
 .info { color: #ff6d00 !important; font-size: 0.7rem !important; }
 
 .warning p { color: #ff6d00 !important; font-size: 0.85rem !important; }
+/* Unlike .btn-sm it grows with its label, which names each setting it changes */
+.warning-btn { min-height: 42px !important; padding: 4px 12px !important; align-self: flex-end !important; text-wrap: balance; }
 
 /* === LOG / MONO OUTPUTS === */
 #log-box textarea { color: #39ff14 !important; background: #020a10 !important; font-size: 0.75rem !important; }
@@ -477,7 +479,11 @@ def make_ui():
                 # Shown by show_early_save when frames would be saved early
                 with gr.Row(visible=False) as early_save_row:
                     early_save_note = gr.Markdown(elem_classes=["warning"])
-                    early_save_btn = gr.Button(variant="secondary", scale=0, min_width=400, elem_classes=["btn-sm"])
+                    early_save_btn = gr.Button(variant="secondary", scale=0, min_width=400, elem_classes=["warning-btn"])
+                # Shown by show_low_fps when the render would skip frames of its clip
+                with gr.Row(visible=False) as low_fps_row:
+                    low_fps_note = gr.Markdown(elem_classes=["warning"])
+                    low_fps_btn = gr.Button(variant="secondary", scale=0, min_width=400, elem_classes=["warning-btn"])
                 with gr.Row():
                     run_btn = gr.Button("Start Render", variant="primary", scale=2)
                     resume_btn = gr.Button("Resume Render", variant="secondary", scale=1)
@@ -630,6 +636,23 @@ def make_ui():
                 return gr.skip(), gr.skip()
             return early[1], f"Pre-animation Steps is now {early[1]}. Save or Start Render saves it to the preset."
 
+        def show_low_fps(*args):
+            """Show or hide the warning above Start Render that the render would skip frames of its clip."""
+            low = low_fps(dict(zip(CONF_FIELDS, args)))
+            if low is None:
+                return gr.Row(visible=False), gr.skip(), gr.skip()
+            warning, fps, steps = low
+            return gr.Row(visible=True), warning, gr.Button(f"Set FPS to {fps}" + (f" and Steps per Scene to {steps}" if steps else ""))
+
+        def fix_low_fps(*args):
+            low = low_fps(dict(zip(CONF_FIELDS, args)))
+            if low is None:
+                return gr.skip(), gr.skip(), gr.skip()
+            _, fps, steps = low
+            if steps is None:
+                return fps, gr.skip(), f"FPS is now {fps}. Save or Start Render saves it to the preset."
+            return fps, steps, f"FPS is now {fps} and Steps per Scene {steps}. Save or Start Render saves them to the preset."
+
         def _live_view(namespace, running):
             """Log, latest frame, progress and timer, all from one reading of whether the render runs."""
             progress = (_get_eta() or "Starting...") if running else ""
@@ -769,6 +792,13 @@ def make_ui():
         gr.on([field.change for field in early_save_inputs], fn=show_early_save, inputs=early_save_inputs,
               outputs=[early_save_row, early_save_note, early_save_btn], show_progress="hidden", trigger_mode="always_last")
         early_save_btn.click(fn=fix_early_save, inputs=early_save_inputs, outputs=[pre_animation_steps, status_box])
+        # Also depends on the number of scenes, but not at every key typed into a prompt: the
+        # button works out its values again when it is pressed
+        low_fps_inputs = [animation_mode, video_path, frames_per_second, frame_stride, steps_per_scene,
+                          steps_per_frame, pre_animation_steps, save_every]
+        gr.on([field.change for field in low_fps_inputs], fn=show_low_fps, inputs=all_inputs,
+              outputs=[low_fps_row, low_fps_note, low_fps_btn], show_progress="hidden", trigger_mode="always_last")
+        low_fps_btn.click(fn=fix_low_fps, inputs=all_inputs, outputs=[frames_per_second, steps_per_scene, status_box])
 
         # Encode video callbacks
         encode_refresh_btn.click(fn=refresh_encode_list, inputs=[encode_choice], outputs=[encode_run_dropdown])

@@ -188,6 +188,70 @@ def test_warnings(preflight, settings, expected):
     assert preflight(**settings)[0] == expected
 
 
+@pytest.mark.parametrize("clip_fps, fps, rate", [
+    pytest.param(30, 15, 30, id="half"),
+    pytest.param(29.97, 29, 30, id="one frame a second"),
+    pytest.param(30.59, 24, 30, id="a phone's uneven rate"),
+    pytest.param(59.94, 30, 60, id="60 fps"),
+    pytest.param(16.67, 15, 17, id="not a standard rate"),
+    pytest.param(29.97, 30, None, id="same rate"),
+    pytest.param(30.59, 30, None, id="same rate, on a phone"),
+    pytest.param(15, 30, None, id="slower clip"),
+    pytest.param(None, 15, None, id="rate unknown"),
+])
+def test_a_low_fps_skips_frames(monkeypatch, clip_fps, fps, rate):
+    monkeypatch.setitem(MEDIA, "clip.mp4", {"duration": 4.5, "fps": clip_fps})
+    monkeypatch.setattr(render, "_probe", lambda path: MEDIA.get(path))
+    low = render.low_fps({**VIDEO, "frames_per_second": fps, "steps_per_scene": 50000})
+    if rate is None:
+        assert low is None
+    else:
+        assert low == (f"The render skips {rate - fps} of every {rate} frames of the Video Source clip, "
+                       f"because FPS is {fps} and the clip is {rate} fps.", rate, None)
+    assert render.low_fps({**VIDEO, "frames_per_second": fps, "animation_mode": "3D"}) is None
+
+
+@pytest.mark.parametrize("scenes, steps_per_scene, needed", [
+    pytest.param("a", 50000, None, id="ends with the clip at any FPS"),
+    pytest.param("a", 11520, 23040, id="just covered the clip"),
+    pytest.param("a || b", 5760, 11520, id="two scenes"),
+    pytest.param("a", 5000, None, id="showed only part of the clip"),
+])
+def test_steps_for_a_clip_at_its_own_rate(preflight, monkeypatch, scenes, steps_per_scene, needed):
+    """A 9.6 s clip has 144 frames at 15 fps and 288 at its own 30. With the settings the warning
+    asks for, a render that covered the clip still does."""
+    monkeypatch.setitem(MEDIA, "clip.mp4", {"duration": 9.6, "size": (640, 360), "fps": 30})
+    settings = {**VIDEO, "steps_per_frame": 80, "pre_animation_steps": 80, "height": -1, "frames_per_second": 15,
+                "scenes": scenes, "steps_per_scene": steps_per_scene}
+    more_steps = f" and Steps per Scene to at least {needed}" if needed else ""
+    assert preflight(**settings)[0][-1] == ("The render skips 15 of every 30 frames of the Video Source clip, because FPS is 15 "
+                                            f"and the clip is 30 fps. To skip none, set FPS to 30{more_steps}.")
+    settings.update(frames_per_second=30, steps_per_scene=needed or steps_per_scene)
+    warnings, summary = preflight(**settings)
+    if steps_per_scene == 5000:
+        assert len(warnings) == 1 and warnings[0].startswith("The render shows about ")
+    else:
+        assert warnings == [] and summary[0].endswith("288 frames, 9.6 s of video at 30 fps (about 23040 steps)." if needed is None
+                                                      else "288 frames, 9.6 s of video at 30 fps (23040 steps).")
+
+
+@pytest.mark.parametrize("stream, clip", [
+    pytest.param("Video: prores (HQ) (apch / 0x68637061), yuv422p10le(bt709, progressive), 1080x1920, 220082 kb/s, "
+                 "SAR 1:1 DAR 9:16, 30 fps, 30 tbr, 30 tbn (default)", {"size": (1080, 1920), "fps": 30.0}, id="ProRes"),
+    pytest.param("Video: h264 (High) (avc1 / 0x31637661), yuvj420p(pc, bt709, progressive), 1206x2622, 8600 kb/s, "
+                 "30.59 fps, 60 tbr, 600 tbn (default)", {"size": (1206, 2622), "fps": 30.59}, id="phone"),
+    pytest.param("Video: mpeg4 (Simple Profile), yuv420p, 640x360, 1k tbr, 1k tbn", {"size": (640, 360)}, id="no frame rate"),
+    pytest.param("Audio: pcm_s16le, 48000 Hz, stereo, s16, 1536 kb/s", {}, id="audio"),
+])
+def test_what_ffmpeg_says_about_a_clip(tmp_path, monkeypatch, stream, clip):
+    path = tmp_path / "clip.mov"
+    path.write_bytes(b"")
+    text = f"Input #0, mov, from 'clip.mov':\n  Duration: 00:00:09.60, start: 0.000000, bitrate: 222492 kb/s\n  Stream #0:0[0x1](eng): {stream}\n"
+    monkeypatch.setattr(render, "_ffmpeg_exe", lambda: "ffmpeg")
+    monkeypatch.setattr(render.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stderr=text.encode()))
+    assert render._probe(str(path)) == {"duration": 9.6, **clip}
+
+
 def test_a_clip_shorter_than_the_render_ends_it(preflight):
     """Height -1 follows the clip's shape, and the render ends with the clip."""
     warnings, summary = preflight(**VIDEO, steps_per_scene=10000, height=-1)

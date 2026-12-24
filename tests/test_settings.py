@@ -10,6 +10,7 @@ import pytest
 
 import paths
 import presets
+import render
 import ui
 
 
@@ -368,6 +369,31 @@ def test_the_run_tab_warns_about_early_saves(form):
     assert row.visible and "after 29 of its 80 steps" in warning and button.value == "Set Pre-animation Steps to 80"
     assert fix.fn("Video Source", 80, 50, 0)[0] == 80
     assert not show.fn("Video Source", 80, 80, 0)[0].visible
+
+
+def test_the_run_tab_warns_about_a_low_fps(form, load, monkeypatch):
+    """The warning above Start Render follows the settings it depends on, and its button changes
+    FPS, and Steps per Scene only when the clip needs more."""
+    monkeypatch.setattr(render, "_probe", lambda path: {"duration": 9.6, "fps": 30.0} if path == "clip.mov" else None)
+    show, fix = form.callbacks["show_low_fps"], form.callbacks["fix_low_fps"]
+    assert show.inputs == fix.inputs == list(form.fields.values())
+    assert sorted(show.targets) == sorted((form.fields[key]._id, "change") for key in (
+        "animation_mode", "video_path", "frames_per_second", "frame_stride", "steps_per_scene", "steps_per_frame",
+        "pre_animation_steps", "save_every"))
+    assert fix.outputs[:2] == [form.fields["frames_per_second"], form.fields["steps_per_scene"]]
+
+    values = {**load()[0], "animation_mode": "Video Source", "video_path": ' "clip.mov" ', "scenes": "a", "frames_per_second": 15,
+              "steps_per_frame": 80, "pre_animation_steps": 80, "steps_per_scene": 50000}
+    row, warning, button = show.fn(*values.values())
+    assert row.visible and "skips 15 of every 30 frames" in warning and button.value == "Set FPS to 30"
+    fps, steps, status = fix.fn(*values.values())
+    assert fps == 30 and "value" not in steps and status.startswith("FPS is now 30. ")
+
+    values["steps_per_scene"] = 11520
+    assert show.fn(*values.values())[2].value == "Set FPS to 30 and Steps per Scene to 23040"
+    assert fix.fn(*values.values())[:2] == (30, 23040)
+    values.update(frames_per_second=30, steps_per_scene=23040)
+    assert not show.fn(*values.values())[0].visible
 
 
 def test_references_are_resolved():

@@ -24,7 +24,7 @@ import yaml
 
 import paths
 from presets import (
-    CONF_FIELDS, CONF_KEYS, PresetError, _num, load_conf, load_defaults, load_yaml,
+    CONF_FIELDS, CONF_KEYS, PresetError, _clean_path, _num, load_conf, load_defaults, load_yaml,
     missing_files, preset_risks, save_yaml,
 )
 
@@ -663,7 +663,7 @@ def _downloads(conf: dict) -> list[tuple[str, int, Path]]:
 
 def _probe(path: str) -> dict | None:
     """A media file's duration in seconds and, for a video, its frame size as played back
-    (rotation applied); None if ffmpeg can't read it."""
+    (rotation applied) and its frame rate if known; None if ffmpeg can't read it."""
     ffmpeg = _ffmpeg_exe()
     if not ffmpeg or not Path(path).is_file():
         return None
@@ -677,7 +677,7 @@ def _probe(path: str) -> dict | None:
     if not duration:
         return None
     info = {"duration": int(duration[1]) * 3600 + int(duration[2]) * 60 + float(duration[3])}
-    video = re.search(r"Stream #.*?: Video: .*?, (\d+)x(\d+)[\s,]", text)
+    video = re.search(r"Stream #.*?: Video: .*?, (\d+)x(\d+)[\s,].*", text)
     if video:
         width, height = int(video[1]), int(video[2])
         # Phone videos are often stored sideways; ffmpeg turns them upright when pytti converts them
@@ -685,6 +685,8 @@ def _probe(path: str) -> dict | None:
         if rotation and round(abs(float(rotation[1]))) % 180 == 90:
             width, height = height, width
         info["size"] = (width, height)
+        if rate := re.search(r", (\d+(?:\.\d+)?) fps\b", video[0]):
+            info["fps"] = float(rate[1])
     return info
 
 
@@ -700,6 +702,38 @@ def _video_end(frames: int, pre: int, steps_per_frame: int, stride: int, save_ev
     if save <= last_start:
         save += save_every
     return save + 1
+
+
+def low_fps(conf: dict) -> tuple[str, int, int | None] | None:
+    """Why a Video Source render skips frames of its clip, worded for the UI, the FPS at which it
+    skips none, and the Steps per Scene it then needs (None if it can stay as it is); None if
+    nothing is skipped or ffmpeg can't tell the clip's frame rate.
+
+    pytti converts the clip to frames_per_second before it starts, which drops frames when
+    that is lower than the clip's own rate. The clip has more frames at its own rate, so a
+    render that just covered all of it needs more steps to still do so.
+    """
+    if conf.get("animation_mode") != "Video Source":
+        return None
+    clip = _probe(_clean_path(str(conf.get("video_path") or "")))
+    if not clip or not clip.get("fps"):
+        return None
+    # FPS is a whole number, and phones record at about 30, such as 29.88 or 30.59
+    rate = next((r for r in (24, 25, 30, 50, 60) if abs(clip["fps"] - r) < 0.025 * r), round(clip["fps"]))
+    fps = int(_num(conf.get("frames_per_second"), 0))
+    if not 0 < fps < rate:
+        return None
+
+    pre = max(0, int(_num(conf.get("pre_animation_steps"), 0)))
+    steps_per_frame = max(1, int(_num(conf.get("steps_per_frame"), 1)))
+    stride = max(1, int(_num(conf.get("frame_stride"), 1)))
+    end, needed = (_video_end(max(1, round(clip["duration"] * f)), pre, steps_per_frame, stride, _save_every(conf))
+                   for f in (fps, rate))
+    # As in _preflight, a render less than a frame short of the clip's end covers all of it
+    covers_clip = _total_steps(conf) >= end - steps_per_frame
+    steps = -(-needed // _scene_count(conf)) if covers_clip and _total_steps(conf) < needed - steps_per_frame else None
+    return (f"The render skips {rate - fps} of every {rate} frames of the Video Source clip, "
+            f"because FPS is {fps} and the clip is {rate} fps."), rate, steps
 
 
 def _backup_bytes(conf: dict, width: int, height: int) -> int:
@@ -758,7 +792,8 @@ def preflight(conf: dict) -> tuple[list[str], list[str]]:
     produce and need, as (warnings, summary lines) for the status box and the log.
 
     Warnings are for what may waste the render: a Video Source clip or an audio track it
-    doesn't fit, a clip stretched to another shape, too little disk space or GPU memory.
+    doesn't fit, a clip stretched to another shape or skipping frames, too little disk space
+    or GPU memory.
     All figures are estimates, so nothing is reported if working them out fails.
     """
     try:
@@ -795,6 +830,10 @@ def _preflight(conf: dict) -> tuple[list[str], list[str]]:
             moves = -(-(total - pre) // steps_per_frame) if total > pre else 0
             covered = min(clip["duration"], moves * stride / fps)
             warnings.append(f"The render shows about {covered:.1f} s of the {clip['duration']:.1f} s Video Source clip. To render all of it, {at_least(end)}.")
+        if low := low_fps(conf):
+            warning, rate, steps_per_scene = low
+            more_steps = f" and Steps per Scene to at least {steps_per_scene}" if steps_per_scene else ""
+            warnings.append(f"{warning} To skip none, set FPS to {rate}{more_steps}.")
         if clip.get("size") and width > 0 and height > 0:
             clip_w, clip_h = clip["size"]
             if abs(math.log(clip_w * height / (clip_h * width))) > 0.02:
