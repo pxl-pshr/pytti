@@ -183,6 +183,8 @@ ul.options li:hover, ul.options li.selected { background: #0d3048 !important; co
 
 /* === IMAGE PREVIEW === */
 .image-container, .image-frame { background: #020a10 !important; border-color: #0d3048 !important; }
+/* Small enough to see the whole frame below the buttons; its full screen button shows it larger */
+#latest-frame .image-container:not(:fullscreen) img { max-height: max(320px, calc(100vh - 460px)); }
 
 /* === TABS === */
 .tabs > .tab-nav { background: #030c12 !important; border-bottom: 1px solid #0d3048 !important; }
@@ -313,6 +315,39 @@ def make_ui():
             <span style="font-family:'Share Tech Mono',monospace; font-size:0.6rem; color:#5fa8be; letter-spacing:0.1em;">v{version}</span>
         </div>
         """)
+
+        # ----------------------------------------------------------------
+        # Above the tabs, so on every one of them: the preset, the render's buttons and its progress
+        # ----------------------------------------------------------------
+        with gr.Row(equal_height=True):
+            conf_name_input = gr.Textbox(label="Config Name", placeholder="my_run", scale=2)
+            load_conf_dropdown = gr.Dropdown(label="Load Config", choices=load_choices(), scale=2)
+            refresh_configs_btn = gr.Button("↻", variant="secondary", scale=0, min_width=36, elem_classes=["btn-sm"])
+            load_btn = gr.Button("Load", variant="secondary", scale=0, min_width=70, elem_classes=["btn-sm"])
+            save_btn = gr.Button("Save", variant="secondary", scale=0, min_width=70, elem_classes=["btn-sm"])
+        # Shown by show_early_save when frames would be saved early
+        with gr.Row(visible=False) as early_save_row:
+            early_save_note = gr.Markdown(elem_classes=["warning"])
+            early_save_btn = gr.Button(variant="secondary", scale=0, min_width=400, elem_classes=["warning-btn"])
+        # Shown by show_low_fps when the render would skip frames of its clip
+        with gr.Row(visible=False) as low_fps_row:
+            low_fps_note = gr.Markdown(elem_classes=["warning"])
+            low_fps_btn = gr.Button(variant="secondary", scale=0, min_width=400, elem_classes=["warning-btn"])
+        with gr.Row():
+            run_btn = gr.Button("Start Render", variant="primary", scale=2, min_width=120)
+            queue_btn = gr.Button("Add to Queue", variant="secondary", scale=1, min_width=120)
+            resume_btn = gr.Button("Resume Render", variant="secondary", scale=1, min_width=120)
+            stop_btn = gr.Button("Stop Render", variant="stop", scale=1, min_width=120)
+        with gr.Row():
+            status_box = gr.Textbox(label="Status", interactive=False, lines=1, scale=3)
+            progress_box = gr.Textbox(label="Progress", interactive=False, lines=1, scale=2)
+        # Keys from the last loaded preset that have no widget, carried over when saving under a new name
+        extras_state = gr.State({})
+        # (file name, mtime_ns) of the preset as last loaded or saved here, to notice edits made
+        # outside the UI and saves over a preset this page never loaded
+        conf_stamp = gr.State(None)
+        timer = gr.Timer(value=3, active=False)
+
         with gr.Tabs():
 
             # ----------------------------------------------------------------
@@ -473,8 +508,8 @@ def make_ui():
                     )
                 with gr.Row():
                     encode_btn = gr.Button("Encode Video", variant="primary", scale=2)
-                    resume_run_btn = gr.Button("Resume Render", variant="secondary", scale=1)
-                encode_status = gr.Textbox(label="Status", interactive=False, lines=2)
+                    resume_run_btn = gr.Button("Resume This Run", variant="secondary", scale=1)
+                encode_status = gr.Textbox(label="Result", interactive=False, lines=2)
                 # The run the user picked; refreshing the list keeps it rather than jumping to the newest
                 encode_choice = gr.State(None)
 
@@ -482,32 +517,8 @@ def make_ui():
             # TAB: Run
             # ----------------------------------------------------------------
             with gr.Tab("Run"):
-                with gr.Row(equal_height=True):
-                    conf_name_input = gr.Textbox(label="Config Name", placeholder="my_run", scale=2)
-                    load_conf_dropdown = gr.Dropdown(label="Load Config", choices=load_choices(), scale=2)
-                    refresh_configs_btn = gr.Button("↻", variant="secondary", scale=0, min_width=36, elem_classes=["btn-sm"])
-                    load_btn = gr.Button("Load", variant="secondary", scale=0, min_width=70, elem_classes=["btn-sm"])
-                    save_btn = gr.Button("Save", variant="secondary", scale=0, min_width=70, elem_classes=["btn-sm"])
-                # Shown by show_early_save when frames would be saved early
-                with gr.Row(visible=False) as early_save_row:
-                    early_save_note = gr.Markdown(elem_classes=["warning"])
-                    early_save_btn = gr.Button(variant="secondary", scale=0, min_width=400, elem_classes=["warning-btn"])
-                # Shown by show_low_fps when the render would skip frames of its clip
-                with gr.Row(visible=False) as low_fps_row:
-                    low_fps_note = gr.Markdown(elem_classes=["warning"])
-                    low_fps_btn = gr.Button(variant="secondary", scale=0, min_width=400, elem_classes=["warning-btn"])
-                with gr.Row():
-                    run_btn = gr.Button("Start Render", variant="primary", scale=2, min_width=120)
-                    queue_btn = gr.Button("Add to Queue", variant="secondary", scale=1, min_width=120)
-                    resume_btn = gr.Button("Resume Render", variant="secondary", scale=1, min_width=120)
-                    stop_btn = gr.Button("Stop Render", variant="stop", scale=1, min_width=120)
-                status_box = gr.Textbox(label="Status", interactive=False, lines=1)
-                progress_box = gr.Textbox(label="Progress", interactive=False, lines=1)
-                # Keys from the last loaded preset that have no widget, carried over when saving under a new name
-                extras_state = gr.State({})
-                # (file name, mtime_ns) of the preset as last loaded or saved here, to notice edits made
-                # outside the UI and saves over a preset this page never loaded
-                conf_stamp = gr.State(None)
+                frame_preview = gr.Image(label="Latest Frame", interactive=False, elem_id="latest-frame")
+                refresh_btn = gr.Button("Refresh")
 
                 # Shown by show_queue once the queue is used
                 with gr.Column(visible=False) as queue_panel:
@@ -522,11 +533,6 @@ def make_ui():
 
                 gr.Markdown("### Live Log")
                 log_box = gr.Textbox(label="Log", lines=20, interactive=False, max_lines=20, elem_id="log-box")
-
-                gr.Markdown("### Latest Frame")
-                frame_preview = gr.Image(label="Latest Frame", interactive=False)
-                refresh_btn = gr.Button("Refresh")
-                timer = gr.Timer(value=3, active=False)
 
             # ----------------------------------------------------------------
             # TAB: Help / Wiki
@@ -810,21 +816,20 @@ def make_ui():
             return msg, gr.Timer(active=False), log, frame, progress, refresh_encode_list(encode_pick)
 
         def resume_last():
-            """Resume Render on the Run tab: the last render, or after a restart the newest run."""
+            """Resume Render: the last render, or after a restart the newest run."""
             run_dir = render._render_dir or _newest_run()
             if run_dir is None:
                 return "There is no render to resume yet.", gr.Timer(active=False)
             msg = resume_render(run_dir, labels)
             if not render._running:
-                msg += " To resume another render, pick it in the Run list on the Output tab and press Resume Render there."
+                msg += " To resume another render, pick it in the Run list on the Output tab and press Resume This Run."
             return msg, gr.Timer(active=render._running)
 
         def resume_picked(frames_dir):
-            """Resume Render on the Output tab: the run picked in its list."""
+            """Resume This Run on the Output tab: the run picked in its list."""
             if not frames_dir:
                 return "Select a run first.", gr.skip(), gr.skip()
             msg = resume_render(Path(frames_dir).parent.parent, labels)
-            # The Run tab shows the resumed render
             return msg, msg if render._running else gr.skip(), gr.Timer(active=render._running)
 
         def refresh_encode_list(pick=None):
@@ -855,8 +860,8 @@ def make_ui():
         load_outputs = all_inputs + [conf_name_input, extras_state, status_box, load_conf_dropdown, conf_stamp]
         load_btn.click(fn=load_existing, inputs=[load_conf_dropdown], outputs=load_outputs)
         refresh_configs_btn.click(fn=lambda: gr.Dropdown(choices=load_choices()), outputs=[load_conf_dropdown])
-        # A page reload resets the timer; resume live updates if a render is still going
-        demo.load(fn=lambda: gr.Timer(active=render._running), outputs=[timer])
+        # A page reload empties the page and stops the timer, also while a render is going
+        demo.load(fn=refresh, inputs=[file_namespace], outputs=[log_box, frame_preview, progress_box, timer])
         demo.load(**queue_update)
         # It also resets every field to default.yaml's values and empties Config Name; bring
         # back the preset last loaded or saved, as it is on disk

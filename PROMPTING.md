@@ -132,7 +132,7 @@ Audio variables come from bandpass filters. The filters are not editable in the 
 
 A preset is a YAML file in `app/config/conf/`. It holds only the settings you want to change. Everything else comes from `app/config/default.yaml`, which lists every setting, and the FAQ tab in the UI explains each one.
 
-To use a preset, save it as `app/config/conf/<name>.yaml`, press the refresh button next to Load Config in the Run tab, load it and press Start Render. The file name can use letters, numbers, spaces, `-`, `_` and `.`, and must start with a letter or number.
+To use a preset, save it as `app/config/conf/<name>.yaml`, press the refresh button next to Load Config, load it and press Start Render. The file name can use letters, numbers, spaces, `-`, `_` and `.`, and must start with a letter or number.
 
 The first line must be `# @package _global_`.
 

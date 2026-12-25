@@ -356,7 +356,7 @@ def test_no_early_save_warning(settings):
     assert presets.early_save(*settings) is None
 
 
-def test_the_run_tab_warns_about_early_saves(form):
+def test_the_page_warns_about_early_saves(form):
     """The warning above Start Render follows the settings it depends on, and its button changes
     Pre-animation Steps only."""
     show, fix = form.callbacks["show_early_save"], form.callbacks["fix_early_save"]
@@ -371,7 +371,7 @@ def test_the_run_tab_warns_about_early_saves(form):
     assert not show.fn("Video Source", 80, 80, 0)[0].visible
 
 
-def test_the_run_tab_warns_about_a_low_fps(form, load, monkeypatch):
+def test_the_page_warns_about_a_low_fps(form, load, monkeypatch):
     """The warning above Start Render follows the settings it depends on, and its button changes
     FPS, and Steps per Scene only when the clip needs more."""
     monkeypatch.setattr(render, "_probe", lambda path: {"duration": 9.6, "fps": 30.0} if path == "clip.mov" else None)
