@@ -224,16 +224,60 @@ def test_an_unreadable_file_changes_nothing(install):
     assert install.files() == files
 
 
-@pytest.mark.parametrize("stride, samples", [(1, 0), (1, 1), (2, 3)])
-def test_video_source_reads_each_clip_frame_once(patched, monkeypatch, stride, samples):
-    """Reading an earlier frame restarts ffmpeg, so the patched Transforms.py keeps the clip
-    frames that the motion estimates need again. Runs its animate_video_source, with stand-ins
-    for what needs PyTorch."""
+class PixelImage:
+    """Stands in for pytti's Limited Palette image, which needs PyTorch: only whether its
+    palette is fixed."""
+
+    image_shape = (3, 4)
+
+    def __init__(self, fixed):
+        self.use_pallet_target = fixed  # set_pallet_target and lock_pallet() turn it on
+        self.encoded = 0
+
+    def lock_pallet(self, lock=True):
+        self.use_pallet_target = lock
+
+    def encode_image(self, pil_image, smart_encode=True):
+        assert self.use_pallet_target and not smart_encode  # the palette isn't fitted to the clip
+        self.encoded += 1
+
+
+@pytest.fixture
+def animate_video_source(patched, monkeypatch):
+    """The patched Transforms.py's animate_video_source, with stand-ins for what needs PyTorch."""
     module = ast.parse(patched[patch_pytti.PYTTI_TRANSFORMS])
     functions = [node for node in module.body if getattr(node, "name", None) in ("clip_frame", "animate_video_source")]
     names = {"Image": Image, "logger": MagicMock(), "torch": SimpleNamespace(no_grad=contextlib.nullcontext)}
     exec(compile(ast.Module(functions, []), "Transforms.py", "exec"), names)
-    monkeypatch.setitem(sys.modules, "pytti.image_models.pixel", SimpleNamespace(PixelImage=type("PixelImage", (), {})))
+    monkeypatch.setitem(sys.modules, "pytti.image_models.pixel", SimpleNamespace(PixelImage=PixelImage))
+    return names["animate_video_source"]
+
+
+@pytest.mark.parametrize("target_palette, lock_palette, fixed", [
+    (True, False, True),  # was dropped at the first clip move
+    (True, True, True),
+    (False, False, False),
+    (False, True, True),
+])
+def test_video_source_keeps_a_target_palette(animate_video_source, target_palette, lock_palette, fixed):
+    """A target palette stays fixed at every clip move. Without one, Lock Palette decides."""
+    # As workhorse.py sets the image up: with a target palette, it doesn't look at lock_palette
+    img = PixelImage(fixed=target_palette or lock_palette)
+    clip = MagicMock(**{"__len__.return_value": 30, "get_data.return_value": np.zeros((8, 6, 3), np.uint8)})
+    mask = MagicMock(**{"mean.return_value": 1.0})  # every pixel's motion is known
+    flow = MagicMock(**{"set_flow.return_value": (None, mask)})
+    for move in range(1, 4):
+        animate_video_source(
+            i=move * 10, img=img, video_frames=clip, optical_flows=[flow], base_name="run", pre_animation_steps=10,
+            frame_stride=1, steps_per_frame=10, file_namespace="run", reencode_each_frame=True,
+            lock_palette=lock_palette, save_every=10, infill_mode="wrap", sampling_mode="bicubic")
+        assert (img.encoded, img.use_pallet_target) == (move, fixed)
+
+
+@pytest.mark.parametrize("stride, samples", [(1, 0), (1, 1), (2, 3)])
+def test_video_source_reads_each_clip_frame_once(animate_video_source, stride, samples):
+    """Reading an earlier frame restarts ffmpeg, so the patched Transforms.py keeps the clip
+    frames that the motion estimates need again."""
 
     class Clip:
         """A clip of 30 frames, each filled with its own number."""
@@ -252,7 +296,7 @@ def test_video_source_reads_each_clip_frame_once(patched, monkeypatch, stride, s
     flows = [MagicMock(**{"set_flow.return_value": (None, MagicMock())}) for _ in range(samples + 1)]
     number = lambda image: int(np.asarray(image).max())
     for move in range(-(-29 // stride)):  # until the target is the last frame, where pytti ends the render
-        names["animate_video_source"](
+        animate_video_source(
             i=(move + 1) * steps_per_frame, img=MagicMock(image_shape=(3, 4)), video_frames=clip, optical_flows=flows,
             base_name="run", pre_animation_steps=steps_per_frame, frame_stride=stride, steps_per_frame=steps_per_frame,
             file_namespace="run", reencode_each_frame=True, lock_palette=False, save_every=steps_per_frame,

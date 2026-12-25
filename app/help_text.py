@@ -52,7 +52,7 @@ TIPS = {
     "palette_normalization_weight": "Keeps the palettes different from each other and all in use (Limited Palette mode).",
     "random_initial_palette": "Start the palette from random colors instead of grayscale.",
     "lock_palette": "Keeps the palette's colors from changing during the render.",
-    "target_palette": "Path to an image the palette is taken from. In Video Source mode, also turn on Lock Palette to keep its colors.",
+    "target_palette": "Path to an image the palette is taken from. The render keeps to its colors.",
     "direct_stabilization_weight": "Keeps the pixels from changing much between frames, for a steadier image. In Video Source mode it holds them to the clip.",
     "semantic_stabilization_weight": "Keeps what the image shows, as CLIP sees it, from changing between frames.",
     "depth_stabilization_weight": "Keeps the depth of the scene from changing between frames.",
@@ -141,7 +141,7 @@ HELP_SECTIONS = [
         ("palette_normalization_weight", "Keeps the palettes different from each other and all in use, so the image doesn't lose any of them.", "number"),
         ("random_initial_palette", "Start with random colors instead of grayscale. Without this, palettes start grayscale and pick up color during the render. Good for abstract work.", "bool"),
         ("lock_palette", "Freeze the palette so colors don't change during the render. Palettes start grayscale, so this tends to give a grayscale render unless <code>random_initial_palette</code> or <code>target_palette</code> is used.", "bool"),
-        ("target_palette", "Path to an image the palette is taken from. The render keeps to those colors from start to finish. In Video Source mode, turn on <code>lock_palette</code> too, or the colors change once the clip moves.", "path"),
+        ("target_palette", "Path to an image the palette is taken from. The render keeps to those colors from start to finish.", "path"),
         ("pixel_size", "Output scale. Frames are saved at <code>(width × pixel_size) × (height × pixel_size)</code>. With Limited/Unlimited Palette the image is made at <code>width × height</code> and each of its pixels becomes a <code>pixel_size</code>-wide block (chunky pixel-art look); with VQGAN the whole image is rendered larger. Higher values use more VRAM.", "number"),
     ]),
     ("Stabilization", [

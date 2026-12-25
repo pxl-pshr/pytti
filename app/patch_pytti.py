@@ -3,9 +3,9 @@ patch_pytti.py
 --------------
 Patches to pytti-core that this UI relies on (breath mode, save_every=0,
 zero-padded frame names, Windows paths, Video Source and video mask conversion,
-Video Source end of video, prompt mask positions, output and backup folders,
-resuming from backups, VQGAN downloads, audio input, audio variables in 2D camera
-moves, the folders models load from), plus model_mirror.py, which fetches models
+Video Source end of video and target palette, prompt mask positions, output and
+backup folders, resuming from backups, VQGAN downloads, audio input, audio variables
+in 2D camera moves, the folders models load from), plus model_mirror.py, which fetches models
 from PyTTI Portable's mirror on Hugging Face and picks those folders, and AdaBins'
 torch.hub branch.
 
@@ -841,6 +841,19 @@ PYTTI_TRANSFORMS_PATCHES = [
         '            .resize(img.image_shape, Image.LANCZOS)\n'
         '        )\n',
         '        current_step_pil = clip_frame(video_frames, old_frame_n, img.image_shape, keep)\n',
+    ),
+    # Re-encode Each Frame locks the palette while it encodes the clip's next frame, and then
+    # set the lock to lock_palette. With that off, a target palette was dropped at the first
+    # clip move: the colors went to half brightness and then drifted. A palette that was fixed
+    # before the clip move now stays fixed.
+    (
+        '                    img.lock_pallet()\n'
+        '                    img.encode_image(next_step_pil, smart_encode=False)\n'
+        '                    img.lock_pallet(lock_palette)\n',
+        '                    keep_palette = lock_palette or img.use_pallet_target\n'
+        '                    img.lock_pallet()\n'
+        '                    img.encode_image(next_step_pil, smart_encode=False)\n'
+        '                    img.lock_pallet(keep_palette)\n',
     ),
 ]
 
