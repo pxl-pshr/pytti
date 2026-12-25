@@ -28,6 +28,7 @@ PyTTI Portable is a self-contained distributable of [pytti-core](https://github.
 - **CLIP-guided rendering** with multi-model ensemble (ViT-B/32, ViT-B/16, RN50x4, etc.)
 - **Video Source mode** for style transfer onto existing video, with optical flow keeping frames consistent
 - **Breath mode** — linear crossfade from init image to CLIP-optimized output over the full render. Frame 1 is your original image; the final frame is fully transformed by CLIP. Creates smooth "emergence" animations showing the AI interpretation gradually taking over (best with little or no camera motion)
+- **Finish time**: before you start a render, the page shows how many frames it makes and when it would be done, going by the log of an earlier render with the same size, models and cutouts
 - **Video encoding** — built-in ffmpeg encoding (MP4 H.264, ProRes 4444, ProRes HQ) directly from the Output tab
 - **Render queue** — change the prompt or any other setting while a render runs and press Add to Queue; it renders when the current one is done
 - **Resume Render** — continue a render that was stopped, failed or cut off by a restart from its last backup, in the same run folder
@@ -106,6 +107,7 @@ pytti/
 │   ├── render.py        # Starting, stopping, resuming and queueing renders; live log and progress
 │   ├── render_queue.py  # The render queue: its list and its file
 │   ├── runs.py          # Runs on disk, latest frame and Encode Video
+│   ├── estimate.py      # The frames and finish time above Start Render
 │   ├── help_text.py     # Field tips and the FAQ tab
 │   ├── paths.py         # The folders the UI uses
 │   ├── patch_pytti.py   # Patches to pytti-core, AdaBins and kornia (applied on install and every launch)
@@ -154,7 +156,7 @@ The **Queue** list on the Run tab names each render by its preset and the settin
 
 ## Tests
 
-The tests in `tests/` need no GPU and leave the `python` folder alone. They apply the pytti-core and kornia patches to the pristine pinned packages, run the settings checks behind Save and Start Render on the presets in the repo and on presets that must be accepted or refused, including the 77-token prompt check with CLIP's own tokenizer, and check that the files agree on model names and wheels. They also check where Resume Render continues a run, the render queue (with a stand-in for pytti), the summary a render starts with, what is on every tab of the page, and which folder each model loads from. GitHub's Download ZIP leaves them out, so clone the repository to run them. Run them from the pytti folder with Python 3.10, in a virtual environment of their own:
+The tests in `tests/` need no GPU and leave the `python` folder alone. They apply the pytti-core and kornia patches to the pristine pinned packages, run the settings checks behind Save and Start Render on the presets in the repo and on presets that must be accepted or refused, including the 77-token prompt check with CLIP's own tokenizer, and check that the files agree on model names and wheels. They also check where Resume Render continues a run, the render queue (with a stand-in for pytti), the summary a render starts with, the finish time shown before it, what is on every tab of the page, and which folder each model loads from. GitHub's Download ZIP leaves them out, so clone the repository to run them. Run them from the pytti folder with Python 3.10, in a virtual environment of their own:
 
 ```
 py -3.10 -m venv .venv

@@ -6,7 +6,8 @@ Run via launch.bat — do not run directly with system Python.
 This file builds the page and wires up its buttons. The rest of the app is in the
 modules next to it: paths.py (folders), help_text.py (tips and the FAQ tab),
 presets.py (presets and their checks), render.py (running renders), render_queue.py
-(renders waiting their turn) and runs.py (runs on disk and Encode Video).
+(renders waiting their turn), runs.py (runs on disk and Encode Video) and estimate.py
+(what a render makes and when it is done).
 """
 __version__ = "1.1.0-beta"  # install.bat and launch.bat read this line for their banners
 import ctypes
@@ -71,6 +72,7 @@ import gradio as gr
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import estimate
 import paths
 from help_text import TIPS, _build_help_html
 from presets import (
@@ -246,6 +248,7 @@ p, .prose p { color: #5fa8be !important; }
 /* === TOOLTIPS === */
 .info { color: #ff6d00 !important; font-size: 0.7rem !important; }
 
+.estimate p { color: #00e5ff !important; font-size: 0.85rem !important; }
 .warning p { color: #ff6d00 !important; font-size: 0.85rem !important; }
 /* Unlike .btn-sm it grows with its label, which names each setting it changes */
 .warning-btn { min-height: 42px !important; padding: 4px 12px !important; align-self: flex-end !important; text-wrap: balance; }
@@ -333,6 +336,7 @@ def make_ui():
         with gr.Row(visible=False) as low_fps_row:
             low_fps_note = gr.Markdown(elem_classes=["warning"])
             low_fps_btn = gr.Button(variant="secondary", scale=0, min_width=400, elem_classes=["warning-btn"])
+        estimate_line = gr.Markdown(elem_classes=["estimate"])
         with gr.Row():
             run_btn = gr.Button("Start Render", variant="primary", scale=2, min_width=120)
             queue_btn = gr.Button("Add to Queue", variant="secondary", scale=1, min_width=120)
@@ -347,6 +351,7 @@ def make_ui():
         # outside the UI and saves over a preset this page never loaded
         conf_stamp = gr.State(None)
         timer = gr.Timer(value=3, active=False)
+        clock = gr.Timer(value=60)  # moves the finish time on
 
         with gr.Tabs():
 
@@ -684,6 +689,10 @@ def make_ui():
                 return fps, gr.skip(), f"FPS is now {fps}. Save or Start Render saves it to the preset."
             return fps, steps, f"FPS is now {fps} and Steps per Scene {steps}. Save or Start Render saves them to the preset."
 
+        def show_estimate(*args):
+            """What the render makes and when it would be done, above Start Render."""
+            return estimate.estimate(dict(zip(CONF_FIELDS, args)))
+
         def _live_view(namespace, running):
             """Log, latest frame, progress and timer, all from one reading of whether the render runs."""
             progress = (_get_eta() or "Starting...") if running else ""
@@ -858,14 +867,18 @@ def make_ui():
         timer.tick(fn=tick, inputs=[file_namespace, encode_choice, queue_list, queue_shown],
                    outputs=[log_box, frame_preview, progress_box, timer, status_box, encode_run_dropdown] + queue_outputs)
         load_outputs = all_inputs + [conf_name_input, extras_state, status_box, load_conf_dropdown, conf_stamp]
-        load_btn.click(fn=load_existing, inputs=[load_conf_dropdown], outputs=load_outputs)
+        # What the estimate depends on changes with these, and with the number of scenes
+        estimate_update = dict(fn=show_estimate, inputs=all_inputs, outputs=[estimate_line], show_progress="hidden")
+        gr.on([fields[key].change for key in estimate.FIELDS] + [scenes.blur, queue_shown.change, clock.tick],
+              trigger_mode="always_last", **estimate_update)
+        load_btn.click(fn=load_existing, inputs=[load_conf_dropdown], outputs=load_outputs).then(**estimate_update)
         refresh_configs_btn.click(fn=lambda: gr.Dropdown(choices=load_choices()), outputs=[load_conf_dropdown])
         # A page reload empties the page and stops the timer, also while a render is going
         demo.load(fn=refresh, inputs=[file_namespace], outputs=[log_box, frame_preview, progress_box, timer])
         demo.load(**queue_update)
         # It also resets every field to default.yaml's values and empties Config Name; bring
         # back the preset last loaded or saved, as it is on disk
-        demo.load(fn=lambda: load_existing(_last_preset), outputs=load_outputs)
+        demo.load(fn=lambda: load_existing(_last_preset), outputs=load_outputs).then(**estimate_update)
 
         early_save_inputs = [animation_mode, steps_per_frame, pre_animation_steps, save_every]
         # .change fires when a preset is loaded too

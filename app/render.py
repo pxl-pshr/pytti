@@ -534,6 +534,11 @@ def _save_every(conf: dict) -> int:
     return save_every if save_every > 0 else max(1, int(_num(conf.get("steps_per_frame"), 1)))
 
 
+def _fps(conf: dict) -> int:
+    """frames_per_second; at least 1."""
+    return max(1, int(_num(conf.get("frames_per_second"), 1)))
+
+
 def _scene_count(conf: dict) -> int:
     """How many scenes || separates; at least 1."""
     return max(1, len([scene for scene in str(conf.get("scenes") or "").split("||") if scene.strip()]))
@@ -847,9 +852,30 @@ def _downloads(conf: dict) -> list[tuple[str, int, Path]]:
     return needed
 
 
+_probed: dict[str, tuple] = {}  # path -> (the file's time and size, what _probe found in it)
+
+
 def _probe(path: str) -> dict | None:
     """A media file's duration in seconds and, for a video, its frame size as played back
-    (rotation applied) and its frame rate if known; None if ffmpeg can't read it."""
+    (rotation applied) and its frame rate if known; None if ffmpeg can't read it.
+
+    ffmpeg reads each file once, as the page asks again with every change of a setting.
+    """
+    try:
+        stat = os.stat(path)
+    except (OSError, ValueError):  # ValueError: a null character in the path
+        return None
+    version = (stat.st_mtime_ns, stat.st_size)
+    if path not in _probed or _probed[path][0] != version:
+        text = _ffmpeg_describes(path)
+        if text is None:
+            return None  # ffmpeg didn't run, so it may the next time
+        _probed[path] = (version, _media_info(text))
+    return _probed[path][1]
+
+
+def _ffmpeg_describes(path: str) -> str | None:
+    """What ffmpeg prints about a media file; None if it can't be run."""
     ffmpeg = _ffmpeg_exe()
     if not ffmpeg or not Path(path).is_file():
         return None
@@ -858,7 +884,11 @@ def _probe(path: str) -> dict | None:
         result = subprocess.run([ffmpeg, "-hide_banner", "-nostdin", "-i", path], capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
-    text = result.stderr.decode("utf-8", "replace")
+    return result.stderr.decode("utf-8", "replace")
+
+
+def _media_info(text: str) -> dict | None:
+    """_probe's answer, from what ffmpeg prints about a file."""
     duration = re.search(r"Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)", text)
     if not duration:
         return None
@@ -890,6 +920,40 @@ def _video_end(frames: int, pre: int, steps_per_frame: int, stride: int, save_ev
     return save + 1
 
 
+def _clip(conf: dict) -> dict | None:
+    """What _probe finds in the clip of a Video Source render; None in the other modes, or if
+    the clip can't be read or its length isn't known."""
+    if conf.get("animation_mode") != "Video Source":
+        return None
+    clip = _probe(_clean_path(str(conf.get("video_path") or "")))
+    return clip if clip and clip["duration"] > 0 else None
+
+
+def _clip_end(conf: dict, clip: dict, fps: int) -> int:
+    """The step at which a Video Source render has shown all of its clip."""
+    # pytti converts the clip to the render's frame rate first; this count is within a frame
+    frames = max(1, round(clip["duration"] * fps))
+    pre = max(0, int(_num(conf.get("pre_animation_steps"), 0)))
+    steps_per_frame = max(1, int(_num(conf.get("steps_per_frame"), 1)))
+    stride = max(1, int(_num(conf.get("frame_stride"), 1)))
+    return _video_end(frames, pre, steps_per_frame, stride, _save_every(conf))
+
+
+def output(conf: dict) -> tuple[int, int, bool]:
+    """(frames, steps, whether both are estimates) of a render with these settings. A Video
+    Source render ends with its clip."""
+    steps, clip = _total_steps(conf), _clip(conf)
+    end = _clip_end(conf, clip, _fps(conf)) if clip else steps
+    return min(steps, end) // _save_every(conf), min(steps, end), end < steps
+
+
+def output_text(conf: dict) -> str:
+    """What a render makes, for its log and for the page before it starts."""
+    frames, steps, estimated = output(conf)
+    about, fps = "about " if estimated else "", _fps(conf)
+    return f"Output: {about}{frames} frames, {frames / fps:.1f} s of video at {fps} fps ({about}{steps} steps)."
+
+
 def low_fps(conf: dict) -> tuple[str, int, int | None] | None:
     """Why a Video Source render skips frames of its clip, worded for the UI, the FPS at which it
     skips none, and the Steps per Scene it then needs (None if it can stay as it is); None if
@@ -899,9 +963,7 @@ def low_fps(conf: dict) -> tuple[str, int, int | None] | None:
     that is lower than the clip's own rate. The clip has more frames at its own rate, so a
     render that just covered all of it needs more steps to still do so.
     """
-    if conf.get("animation_mode") != "Video Source":
-        return None
-    clip = _probe(_clean_path(str(conf.get("video_path") or "")))
+    clip = _clip(conf)
     if not clip or not clip.get("fps"):
         return None
     # FPS is a whole number, and phones record at about 30, such as 29.88 or 30.59
@@ -910,11 +972,8 @@ def low_fps(conf: dict) -> tuple[str, int, int | None] | None:
     if not 0 < fps < rate:
         return None
 
-    pre = max(0, int(_num(conf.get("pre_animation_steps"), 0)))
     steps_per_frame = max(1, int(_num(conf.get("steps_per_frame"), 1)))
-    stride = max(1, int(_num(conf.get("frame_stride"), 1)))
-    end, needed = (_video_end(max(1, round(clip["duration"] * f)), pre, steps_per_frame, stride, _save_every(conf))
-                   for f in (fps, rate))
+    end, needed = _clip_end(conf, clip, fps), _clip_end(conf, clip, rate)
     # As in _preflight, a render less than a frame short of the clip's end covers all of it
     covers_clip = _total_steps(conf) >= end - steps_per_frame
     steps = -(-needed // _scene_count(conf)) if covers_clip and _total_steps(conf) < needed - steps_per_frame else None
@@ -990,29 +1049,19 @@ def preflight(conf: dict) -> tuple[list[str], list[str]]:
 
 def _preflight(conf: dict) -> tuple[list[str], list[str]]:
     warnings, summary = [], []
-    mode = "off" if conf.get("animation_mode") is False else conf.get("animation_mode")
     steps_per_frame = max(1, int(_num(conf.get("steps_per_frame"), 1)))
     pre = max(0, int(_num(conf.get("pre_animation_steps"), 0)))
-    fps = max(1, int(_num(conf.get("frames_per_second"), 1)))
-    save_every = _save_every(conf)
-    scenes = _scene_count(conf)
-    total = steps = _total_steps(conf)  # steps: where the render ends
+    fps, scenes, total = _fps(conf), _scene_count(conf), _total_steps(conf)
+    frames, steps, _ = output(conf)  # steps: where the render ends
     width, height = int(_num(conf.get("width"), -1)), int(_num(conf.get("height"), -1))
-    estimated = False
 
     def at_least(steps_needed):
         return f"set Steps per Scene to at least {-(-steps_needed // scenes)}"
 
-    clip = _probe(str(conf["video_path"])) if mode == "Video Source" and conf.get("video_path") else None
-    if clip and clip["duration"] > 0:
-        stride = max(1, int(_num(conf.get("frame_stride"), 1)))
-        # pytti converts the clip to the render's frame rate first; this count is within a frame
-        frames_in = max(1, round(clip["duration"] * fps))
-        end = _video_end(frames_in, pre, steps_per_frame, stride, save_every)
-        estimated = end < total
-        if end < total:
-            steps = end  # the patched workhorse.py ends the render with the clip
-        elif total < end - steps_per_frame:  # more than a frame short
+    if clip := _clip(conf):
+        end = _clip_end(conf, clip, fps)
+        if total < end - steps_per_frame:  # more than a frame short
+            stride = max(1, int(_num(conf.get("frame_stride"), 1)))
             moves = -(-(total - pre) // steps_per_frame) if total > pre else 0
             covered = min(clip["duration"], moves * stride / fps)
             warnings.append(f"The render shows about {covered:.1f} s of the {clip['duration']:.1f} s Video Source clip. To render all of it, {at_least(end)}.")
@@ -1042,9 +1091,7 @@ def _preflight(conf: dict) -> tuple[list[str], list[str]]:
         elif available > length + 1 and steps == total:
             warnings.append(f"The render uses {length:.1f} s of the {available:.1f} s of audio after the offset. To use all of it, {at_least(pre + int(available * fps) * steps_per_frame)}.")
 
-    frames = steps // save_every
-    about = "about " if estimated else ""
-    summary.append(f"Output: {about}{frames} frames, {frames / fps:.1f} s of video at {fps} fps ({about}{steps} steps).")
+    summary.append(output_text(conf))
     downloads = _downloads(conf)
     if downloads:
         files = ", ".join(f"{name} ({_size_text(size)})" for name, size, _ in downloads)

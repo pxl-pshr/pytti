@@ -252,6 +252,19 @@ def test_what_ffmpeg_says_about_a_clip(tmp_path, monkeypatch, stream, clip):
     assert render._probe(str(path)) == {"duration": 9.6, **clip}
 
 
+def test_a_clip_is_read_once(tmp_path, monkeypatch):
+    """The page asks about it with every change of a setting. A changed file is read again, and
+    so is one ffmpeg couldn't be run on."""
+    path, answers = tmp_path / "clip.mov", [None, "Duration: 00:00:09.60", "Duration: 00:00:04.50"]
+    monkeypatch.setattr(render, "_ffmpeg_describes", lambda path: answers.pop(0))
+    assert render._probe(str(path)) is None and len(answers) == 3  # no such file
+    path.write_bytes(b"")
+    assert render._probe(str(path)) is None
+    assert [render._probe(str(path)) for _ in range(3)] == [{"duration": 9.6}] * 3
+    path.write_bytes(b"another clip")
+    assert [render._probe(str(path)) for _ in range(3)] == [{"duration": 4.5}] * 3
+
+
 def test_a_clip_shorter_than_the_render_ends_it(preflight):
     """Height -1 follows the clip's shape, and the render ends with the clip."""
     warnings, summary = preflight(**VIDEO, steps_per_scene=10000, height=-1)

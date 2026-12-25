@@ -1,23 +1,26 @@
 """
-The page app/ui.py builds: what is above the tabs, what the Run tab starts with, and what an
-opened page shows.
+The page app/ui.py builds: what is above the tabs, what the Run tab starts with, and what keeps
+the frames and finish time above Start Render up to date.
 """
 from types import SimpleNamespace
 
 import gradio as gr
 import pytest
 
+import estimate
+import presets
 import render
 import ui
 
 
 @pytest.fixture(scope="module")
 def page():
-    """The page's blocks, its callbacks in the order they were added, and the same by name."""
+    """The page's blocks, its callbacks in the order they were added, the same by name, and the settings' fields."""
     demo = ui.make_ui()
     fns = list(demo.fns.values())
     by_name = {fn.name: fn for fn in fns}
-    return SimpleNamespace(id=demo._id, blocks=demo.blocks, fns=fns, by_name=by_name)
+    return SimpleNamespace(id=demo._id, blocks=demo.blocks, fns=fns, by_name=by_name,
+                           fields=dict(zip(presets.CONF_FIELDS, by_name["load_existing"].outputs)))
 
 
 def tab_of(block):
@@ -36,7 +39,7 @@ def test_every_tab_has_the_preset_the_buttons_and_the_progress(page):
     for text in ("Config Name", "Load Config", "Load", "Save", "Start Render", "Add to Queue", "Resume Render", "Stop Render",
                  "Status", "Progress"):
         assert tabs[text] == [None], text
-    for name in ("show_early_save", "show_low_fps"):
+    for name in ("show_early_save", "show_low_fps", "show_estimate"):
         assert [tab_of(block) for block in page.by_name[name].outputs] == [None] * len(page.by_name[name].outputs), name
 
 
@@ -55,3 +58,23 @@ def test_an_opened_page_shows_the_render(page, monkeypatch, running):
         monkeypatch.setattr(render, name, value)
     log, frame, progress, timer = load.fn("no such run")
     assert (log, frame, progress, timer.active) == ("Preset: sunset", None, "Starting..." if running else "", running)
+
+
+def test_the_finish_time_follows_what_it_depends_on(page):
+    """The settings estimate.py lists, the number of scenes once they are typed, the queue and
+    the render, and the clock. Loading a preset changes some settings after others, so it is
+    worked out once more after that."""
+    updates = [fn for fn in page.fns if fn.name == "show_estimate"]
+    assert all(fn.inputs == list(page.fields.values()) for fn in updates)
+    assert {page.fns[fn.trigger_after].name for fn in updates if fn.trigger_after is not None} == {"load_existing", "<lambda>"}
+    (follows,) = [fn for fn in updates if fn.trigger_after is None]
+    queue_shown = page.by_name["show_queue"].outputs[-1]
+    (clock,) = [block for block in page.blocks.values() if isinstance(block, gr.Timer) and block.active]
+    assert sorted(follows.targets) == sorted(
+        [(page.fields[key]._id, "change") for key in estimate.FIELDS]
+        + [(page.fields["scenes"]._id, "blur"), (queue_shown._id, "change"), (clock._id, "tick")])
+
+
+def test_the_finish_time_reads_the_page(page, monkeypatch):
+    monkeypatch.setattr(estimate, "estimate", lambda conf: conf)
+    assert page.by_name["show_estimate"].fn(*range(len(presets.CONF_FIELDS))) == dict(zip(presets.CONF_FIELDS, range(len(presets.CONF_FIELDS))))
