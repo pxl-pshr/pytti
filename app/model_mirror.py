@@ -4,8 +4,8 @@ model_mirror.py
 Fetches the models a render needs from PyTTI Portable's mirror on Hugging Face
 before pytti loads them, and picks the folder each model loads from.
 
-Models download to the pytti folder's cache/models, laid out like the user's .cache
-folder (clip, adabins, torch/hub, vqgan); the UI passes cache/ to renders as
+Models download to the pytti folder's cache/models, laid out like %USERPROFILE%/.cache
+(clip, adabins, torch/hub, vqgan); the UI passes cache/ to renders as
 PYTTI_CACHE. A model that earlier versions downloaded to the .cache folder (or to
 torch.hub's folder) is loaded from there, and never downloaded again, moved or
 deleted, since other programs may use it too. Renders started without PYTTI_CACHE

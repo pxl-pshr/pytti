@@ -1,7 +1,7 @@
 """
-Shared setup. The tests need no GPU and leave python/ alone: the patcher runs on copies of
-the pristine pinned packages, which are downloaded once into tests/.cache (or the folder
-PYTTI_TEST_CACHE names) and checked against their SHA-256 on every run.
+Shared setup. The tests need no GPU and leave python/ alone: the patcher runs on fresh
+copies of the packages install.bat installs, which are downloaded once into tests/.cache
+(or the folder PYTTI_TEST_CACHE names) and checked against their SHA-256 on every run.
 """
 import hashlib
 import http.client

@@ -128,7 +128,7 @@ def _stamped(name: str, stamp) -> bool:
 def _changed_on_disk(name: str, stamp) -> int | None:
     """conf/<name>'s new mtime_ns if it changed since this page loaded or saved it, else None.
 
-    stamp is (file name, mtime_ns as loaded or saved, mtime_ns the user was warned about).
+    stamp is (file name, mtime_ns as loaded or saved, mtime_ns the page warned about).
     """
     if not _stamped(name, stamp):
         return None
@@ -151,7 +151,7 @@ def _listed_name(name: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _num(value, default):
-    """Safely convert a value to a number, returning default for Hydra resolver strings like ${...}."""
+    """value as a number, or default if it isn't one, such as Hydra's ${...}."""
     if isinstance(value, (int, float)):
         return value
     if isinstance(value, str):
@@ -163,7 +163,7 @@ def _num(value, default):
 
 
 def _clean_prompt_field(text, leading_pipe=False, trailing_pipe=False):
-    """Collapse whitespace and ensure proper | delimiters."""
+    """Collapse whitespace and add the | the prefix ends with or the suffix starts with."""
     cleaned = " ".join(text.split())
     if not cleaned:
         return ""
@@ -393,8 +393,8 @@ _EXPRESSION_SYNTAX = (
     ast.ListComp, ast.GeneratorExp, ast.comprehension,
 )
 # Characters an expression may have. Python 3.10's ast.parse crashes the whole UI on
-# input nested some 20000 levels deep, such as "1+1+1..."; the longest expression in
-# the presets seen so far has about 170.
+# input nested some 20000 levels deep, such as "1+1+1..."; the longest expression
+# found in real presets has about 170.
 _MAX_EXPRESSION = 2000
 
 

@@ -1,7 +1,7 @@
 """
 pytti Portable UI
 =================
-Run via launch.bat — do not run directly with system Python.
+Start it with launch.bat, not with another Python on the PC.
 
 This file builds the page and wires up its buttons. The rest of the app is in the
 modules next to it: paths.py (folders), help_text.py (tips and the FAQ tab),
@@ -22,8 +22,8 @@ os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"
 # ---------------------------------------------------------------------------
 # Monkey-patch gradio_client bug BEFORE importing gradio.
 # gradio_client/utils.py crashes when a JSON schema value is a bool instead
-# of a dict (e.g. `"additionalProperties": true`).  We wrap the two broken
-# functions so they handle bool/None schemas gracefully.
+# of a dict (e.g. `"additionalProperties": true`). The two wrappers below
+# answer for bool and None schemas themselves.
 # ---------------------------------------------------------------------------
 import gradio_client.utils as _gc_utils
 
@@ -305,7 +305,7 @@ def make_ui():
     # Serve preview frames straight from outputs/ instead of copying each into Gradio's temp cache
     gr.set_static_paths([str(paths.OUTPUTS_DIR)])
 
-    # The log box relies on gr.Textbox's built-in autoscroll, which stops following when the user scrolls up
+    # The log box relies on gr.Textbox's built-in autoscroll, which stops following while the box is scrolled up
     with gr.Blocks(title="PyTTI", theme=_THEME, css=_THEME_CSS) as demo:
         version, _, stage = __version__.partition("-")
         gr.HTML(f"""
@@ -375,20 +375,20 @@ def make_ui():
             # TAB: Image & Animation
             # ----------------------------------------------------------------
             with gr.Tab("Image & Animation"):
-                # — Model & Mode —
+                # Model & Mode
                 with gr.Row():
                     image_model    = gr.Dropdown(label="Image Model",    choices=IMAGE_MODELS,    value=cfg.get("image_model"),    info=TIPS["image_model"],    scale=2)
                     vqgan_model    = gr.Dropdown(label="VQGAN Model",    choices=VQGAN_MODELS,    value=cfg.get("vqgan_model"),    info=TIPS["vqgan_model"],    scale=2)
                     animation_mode = gr.Dropdown(label="Animation Mode", choices=ANIMATION_MODES, value=cfg.get("animation_mode"), info=TIPS["animation_mode"], scale=1)
 
-                # — Dimensions & Video —
+                # Dimensions & Video
                 with gr.Row():
                     width        = gr.Number(label="Width",        value=cfg.get("width"),         precision=0, info=TIPS["width"],        scale=1)
                     height       = gr.Number(label="Height",       value=cfg.get("height"),        precision=0, info=TIPS["height"],       scale=1)
                     frame_stride = gr.Number(label="Frame Stride", value=cfg.get("frame_stride"),    precision=0, info=TIPS["frame_stride"], scale=1)
                 video_path = gr.Textbox(label="Video Path (Video Source mode)", value=_text_value("video_path", cfg.get("video_path")), info=TIPS["video_path"])
 
-                # — Camera Transforms —
+                # Camera Transforms
                 gr.Markdown("### Camera Transforms")
                 with gr.Row():
                     translate_x   = gr.Textbox(label="Translate X",     value=_text_value("translate_x", cfg.get("translate_x")), info=TIPS["translate_x"])
@@ -405,7 +405,7 @@ def make_ui():
                     near_plane    = gr.Number(label="Near Plane",    value=cfg.get("near_plane"),     precision=0, info=TIPS["near_plane"],    scale=1)
                     far_plane     = gr.Number(label="Far Plane",     value=cfg.get("far_plane"),     precision=0, info=TIPS["far_plane"],     scale=1)
 
-                # — Edge Handling —
+                # Edge Handling
                 with gr.Row():
                     border_mode   = gr.Dropdown(label="Border Mode",   choices=BORDER_MODES,   value=cfg.get("border_mode"),   info=TIPS["border_mode"],   scale=1)
                     sampling_mode = gr.Dropdown(label="Sampling Mode", choices=SAMPLING_MODES, value=cfg.get("sampling_mode"), info=TIPS["sampling_mode"], scale=1)
@@ -428,10 +428,10 @@ def make_ui():
                 with gr.Row():
                     learning_rate = gr.Textbox(label="Learning Rate (blank = auto)", value=_text_value("learning_rate", cfg.get("learning_rate")), info=TIPS["learning_rate"])
                     seed = gr.Textbox(label="Seed (blank = random)", value=_text_value("seed", cfg.get("seed")), info=TIPS["seed"])
-                    reset_lr_each_frame = gr.Checkbox(label="Reset LR Each Frame", value=cfg.get("reset_lr_each_frame"), info="Reset the optimizer (Adam momentum) at the start of each frame.")
+                    reset_lr_each_frame = gr.Checkbox(label="Reset LR Each Frame", value=cfg.get("reset_lr_each_frame"), info="Each step carries on some of the change made by the steps before it. With this on, that starts over at every new frame.")
                 with gr.Row():
                     gradient_accumulation_steps = gr.Number(label="Gradient Accumulation Steps", value=cfg.get("gradient_accumulation_steps"), precision=0, info=TIPS["gradient_accumulation_steps"])
-                    smoothing_weight = gr.Number(label="Smoothing Weight", value=cfg.get("smoothing_weight"), info="Total variation loss weight — higher values produce smoother images, lower values preserve more detail.")
+                    smoothing_weight = gr.Number(label="Smoothing Weight", value=cfg.get("smoothing_weight"), info="Evens out differences between neighboring pixels. Higher = smoother, lower = more detail.")
 
                 gr.Markdown("### CLIP Models")
                 with gr.Row():
@@ -475,9 +475,9 @@ def make_ui():
                     edge_stabilization_weight = gr.Textbox(label="Edge Stabilization Weight", value=_text_value("edge_stabilization_weight", cfg.get("edge_stabilization_weight")), info=TIPS["edge_stabilization_weight"])
                     flow_stabilization_weight = gr.Textbox(label="Flow Stabilization Weight", value=_text_value("flow_stabilization_weight", cfg.get("flow_stabilization_weight")), info=TIPS["flow_stabilization_weight"])
                 flow_long_term_samples = gr.Number(label="Flow Long-term Samples", value=cfg.get("flow_long_term_samples"), precision=0, info=TIPS["flow_long_term_samples"])
-                reencode_each_frame = gr.Checkbox(label="Re-encode Each Frame", value=cfg.get("reencode_each_frame"), info="Re-encode video frames through the image model each step. Disable for faster but lower quality video mode.")
+                reencode_each_frame = gr.Checkbox(label="Re-encode Each Frame", value=cfg.get("reencode_each_frame"), info="Video Source mode. On: each new frame starts from the clip's own frame. Off: it starts from the last rendered frame, moved along with the clip.")
                 input_audio = gr.Textbox(label="Input Audio Path", value=_text_value("input_audio", cfg.get("input_audio")), info=TIPS["input_audio"])
-                input_audio_offset = gr.Number(label="Audio Offset (seconds)", value=cfg.get("input_audio_offset"), info="Offset in seconds to sync audio with the animation.")
+                input_audio_offset = gr.Number(label="Audio Offset (seconds)", value=cfg.get("input_audio_offset"), info="How many seconds into the audio file the animation starts.")
 
             # ----------------------------------------------------------------
             # TAB: Output
@@ -490,7 +490,7 @@ def make_ui():
                     save_every = gr.Number(label="Save Every N Steps", value=cfg.get("save_every"), precision=0, info=TIPS["save_every"])
                     display_every = gr.Number(label="Display Every N Steps", value=cfg.get("display_every"), precision=0, info=TIPS["display_every"])
                 with gr.Row():
-                    backups = gr.Number(label="Backups", value=cfg.get("backups"), precision=0, info="Rolling backups of the image model's state, which Resume Render continues from. Renders keep at least 2 (Video Source mode needs at least 2^Flow Long-term Samples + 1 and raises it automatically).")
+                    backups = gr.Number(label="Backups", value=cfg.get("backups"), precision=0, info="How many of the latest frames keep a backup, which Resume Render continues from. Renders keep at least 2 (Video Source mode needs at least 2^Flow Long-term Samples + 1 and raises it automatically).")
                     breath_mode = gr.Checkbox(label="Breath Mode", value=cfg.get("breath_mode"), info=TIPS["breath_mode"])
 
                 gr.Markdown("### Encode or Resume a Run")
@@ -509,14 +509,14 @@ def make_ui():
                         choices=["MP4 (H.264)", "ProRes 4444 (MOV)", "ProRes HQ (MOV)"],
                         value="MP4 (H.264)",
                         scale=1,
-                        info="MP4 for sharing, ProRes for lossless editing.",
+                        info="MP4 for sharing, ProRes for editing.",
                     )
                     encode_skip_warm_up = gr.Checkbox(label="Leave Out Warm-up Frames", value=False, scale=1, info=TIPS["skip_warm_up"])
                 with gr.Row():
                     encode_btn = gr.Button("Encode Video", variant="primary", scale=2)
                     resume_run_btn = gr.Button("Resume This Run", variant="secondary", scale=1)
                 encode_status = gr.Textbox(label="Result", interactive=False, lines=2)
-                # The run the user picked; refreshing the list keeps it rather than jumping to the newest
+                # The run picked in the list; refreshing the list keeps it rather than jumping to the newest
                 encode_choice = gr.State(None)
 
             # ----------------------------------------------------------------
@@ -548,8 +548,8 @@ def make_ui():
                 <div style="margin-bottom:16px; padding:10px 12px; border:1px solid #0d3048; border-radius:2px; font-size:0.75rem;">
                     <span style="color:#5fa8be;">Settings reference based on the </span>
                     <a href="https://pytti-tools.github.io/pytti-book/Settings.html" target="_blank"
-                       style="color:#00e5ff; text-decoration:none; border-bottom:1px solid rgba(0,229,255,0.3);">pytti-book Settings documentation</a>
-                    <span style="color:#5fa8be;"> — see also the full </span>
+                       style="color:#00e5ff; text-decoration:none; border-bottom:1px solid rgba(0,229,255,0.3);">pytti-book Settings documentation</a><span
+                       style="color:#5fa8be;">. See also the full </span>
                     <a href="https://pytti-tools.github.io/pytti-book/intro.html" target="_blank"
                        style="color:#00e5ff; text-decoration:none; border-bottom:1px solid rgba(0,229,255,0.3);">pytti-book</a>
                     <span style="color:#5fa8be;"> and </span>
@@ -845,7 +845,7 @@ def make_ui():
         def refresh_encode_list(pick=None):
             runs = get_encodable_runs()
             paths = [path for _, path in runs]
-            # Keep the run the user picked while it is still listed; otherwise show the newest
+            # Keep the picked run while it is still listed; otherwise show the newest
             return gr.Dropdown(choices=runs, value=pick if pick in paths else (paths[0] if paths else None))
 
         def encode_fps_for_run(frames_dir):
@@ -896,7 +896,7 @@ def make_ui():
 
         # Encode video callbacks
         encode_refresh_btn.click(fn=refresh_encode_list, inputs=[encode_choice], outputs=[encode_run_dropdown])
-        # .input fires only for the user's own picks, not when the list is refreshed
+        # .input fires only for a pick in the list, not when the list is refreshed
         encode_run_dropdown.input(fn=lambda run: run, inputs=[encode_run_dropdown], outputs=[encode_choice])
         # Default the encode FPS to the frame rate the run was rendered for
         encode_run_dropdown.change(fn=encode_fps_for_run, inputs=[encode_run_dropdown], outputs=[encode_fps])

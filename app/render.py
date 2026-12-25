@@ -34,7 +34,7 @@ from presets import (
 # Render process management
 # ---------------------------------------------------------------------------
 _proc: subprocess.Popen | None = None
-_proc_lock = threading.Lock()     # serializes start/stop with the reader thread's end-of-render bookkeeping
+_proc_lock = threading.Lock()     # keeps start and stop apart from what the reader thread does when a render ends
 _log_lines: list[str] = []
 _log_lock = threading.Lock()
 _running = False
@@ -44,7 +44,7 @@ _render_scene: int = 0            # completed scenes count
 _render_dir: Path | None = None   # Hydra run folder of the current (or last) render
 _render_namespace: str = ""       # file_namespace of that render
 _render_label: str = ""           # its preset's name, and what it changes if it came from the queue
-_scene_prompt_count: int = 0     # how many "Running prompt:" lines we've seen
+_scene_prompt_count: int = 0     # how many "Running prompt:" lines pytti has printed
 _render_end_step: int | None = None  # Video Source: step where the source video runs out
 _render_conf: dict | None = None  # config snapshot for ETA calc
 _render_first_step: int = 0       # step the render starts from: 0, or the one Resume Render continues from
@@ -232,7 +232,7 @@ def _stream_output(proc):
                 last_idx = len(_log_lines) - 1 if redraw or (bar and displayed) else -1
                 redrawn = redraw
     except Exception as e:
-        # Nobody would drain the pipe anymore, so the render would stall; stop it instead
+        # Nothing would read the pipe anymore, so the render would stall; stop it instead
         with _log_lock:
             _log_lines.append(f"Log reader failed ({e!r}); stopping render.")
         _kill_tree(proc)
@@ -469,7 +469,7 @@ def _start(text: str, title: str, label: str) -> tuple[bool, str]:
         (paths.CONF_DIR / f"{RENDER_CONF}.yaml").write_text(text, encoding="utf-8")
     except OSError as e:
         return False, f"Could not write config/conf/{RENDER_CONF}.yaml: {e.strerror or e}."
-    # Choose the run folder ourselves so the preview and summary know where frames go
+    # Choose the run folder here, so the preview and summary know where frames go
     run_dir = _new_run_dir()
     overrides = [f"conf='{RENDER_CONF}'", f"hydra.run.dir='{_app_path(run_dir)}'"]
     seed = render_conf.get("seed")

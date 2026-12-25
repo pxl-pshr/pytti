@@ -21,7 +21,7 @@ What changed in each version of PyTTI Portable, newest first.
 ### Changed
 
 - Load Config, Save, the render buttons, the status and the progress are above the tabs, so they are there on every tab instead of only on Run. The Run tab starts with the latest frame, above the queue and the log, and shows it at a size that fits the window. An opened or reloaded page shows the last frame and the log right away, without Refresh.
-- Faster renders that need less GPU memory: speed patches for pytti-core and kornia. With the default settings, steps on an RTX 4090 are about twice as fast as in 1.1.0-beta, and a render needs about 8 GB of GPU memory instead of about 14 GB. The CPU no longer waits for the GPU during a step, palette lookups and cutouts take less work, batch normalization in the RN CLIP models is merged into their convolutions, and on GPUs with more than 20 GB the CLIP image encoders run as CUDA graphs. For each saved frame, Video Source mode no longer restarts ffmpeg to go back in the clip, and tracks long-term motion only when Flow Stabilization is on.
+- Faster renders that need less GPU memory: speed patches for pytti-core and kornia. With the default settings, steps on an RTX 4090 are about twice as fast as in 1.1.0-beta, and a render needs about 8 GB of GPU memory instead of about 14 GB. Each step has less to compute and waits less on the CPU, and GPUs with more than 20 GB get a further speedup in CLIP. In Video Source mode, saving a frame no longer restarts ffmpeg, and long-term motion is tracked only when Flow Stabilization is on.
 - The Gradient Accumulation Steps help text gives the memory used at 1, 2 and 5, and the README has troubleshooting entries for running out of GPU memory and for slow renders.
 - Installing no longer needs Git. pytti-core, AdaBins, GMA, taming-transformers and CLIP install from wheels on PyTTI Portable's Hugging Face mirror, each checked against its SHA-256, instead of from their GitHub repositories. Git is only needed to install with `git clone` and update with `git pull`.
 - `install.bat` installs every package at the version this release was tested with, listed in `app\constraints.txt`. That includes about 100 packages it doesn't name itself, which until now came in at whatever version was newest on the day of the install. pip is pinned too.
@@ -32,6 +32,7 @@ What changed in each version of PyTTI Portable, newest first.
 - Models download to the pytti folder's `cache\models` instead of `%USERPROFILE%\.cache`, and Video Source conversions go to `cache\video` instead of `%TEMP%\pytti-video-cache`, where copies no render has used for 30 days are deleted. Models that earlier versions downloaded to `%USERPROFILE%\.cache` are still used from there, so nothing is downloaded again; the README's [Disk space](README.md#disk-space) section says how to move them into the pytti folder.
 - `install.bat` keeps pip's download cache and temporary files in the pytti folder, in `cache\pip` and `cache\tmp`, instead of `%LOCALAPPDATA%\pip\cache` and `%TEMP%`. Installing on another drive no longer also needs 8 GB free on the drive with the temp folder, usually C:; the system check asks for about 17 GB on the install drive only.
 - The help for each CLIP model gives its download size.
+- Updated the help texts, README.md and PROMPTING.md.
 - Every render keeps at least 2 backups, for Resume Render: Backups defaults to 2, and a preset's lower value is raised when the render starts, without changing the preset. With Limited Palette each takes about 20 MB at 512x512.
 - GitHub's Download ZIP leaves out what installing and running PyTTI Portable doesn't need: the tests, the GitHub Actions workflows and the README's example images (15 MB). `git clone` still includes them.
 - `app\patch_gradio.py` is now `app\patch_pytti.py`: it patches pytti-core, AdaBins and kornia, not Gradio.
@@ -40,7 +41,7 @@ What changed in each version of PyTTI Portable, newest first.
 ### Fixed
 
 - PyTTI opens behind a proxy set in Windows' settings that can't reach the PC itself, such as some company, school or VPN proxies. Launching stopped with "When localhost is not accessible, a shareable link must be created", or with a connection error. Model downloads still go through the proxy.
-- CLIP's guidance lost small values to rounding. The CLIP models run in 16 bits, where much of the gradient that steers the image became zero: ViT-B/16's pointed 45 to 60 degrees away from the exact direction, and ViT-L/14's about 80, so it hardly guided at all. The gradient is now scaled to fit 16 bits. The same settings give a slightly different picture than before, a little closer to its prompts, with slightly more contrast and detail and slightly less color.
+- CLIP's guidance lost small values to rounding, because the CLIP models run in 16 bits: ViT-B/16 steered the image less precisely, and ViT-L/14 hardly at all. The values are now scaled to fit. The same settings give a slightly different picture than before, a little closer to its prompts, with slightly more contrast and detail and slightly less color.
 - Flow Stabilization and Video Source mode track motion more accurately. The motion model got pixel values from 0 to 1 instead of 0 to 255; on known movements its error is now 3 to 5 times smaller.
 - The VQGAN Model help no longer says the wikiart download is unreliable, and gives each model's download size.
 - An audio variable used on its own in a 2D camera move, such as `zoom_x_2d: 'fLo*20'`, stopped the render with "expected scalar type Float but found Double".
@@ -51,9 +52,9 @@ What changed in each version of PyTTI Portable, newest first.
 
 - Presets are checked for settings that could run code on the PC, when loaded and before a render: a `hydra:` or `defaults:` section, `${...}` in a prompt, weight or camera move, and expressions that use more than numbers, arithmetic, `t`, math functions and audio variables, such as `np.` calls. Start Render refuses such a preset, and Save mentions the problem. A `models_parent_dir` other than the default gets a note, since VQGAN model files can run code too. README.md and PROMPTING.md say presets can run code and list what expressions may use.
 - Pillow 10.4.0 replaces 9.4.0, whose WebP decoder had a heap overflow that a crafted image could exploit (CVE-2023-4863). pytti opens init images, image prompts, masks and target palettes with Pillow, including images it downloads from a URL.
-- hydra-core 1.3.7 replaces 1.3.2. It adds Hydra's checks against dangerous targets in configs, which Hydra describes as defense in depth rather than a complete security boundary.
+- hydra-core 1.3.7 replaces 1.3.2. It refuses some dangerous targets in configs, but Hydra itself says that isn't complete protection.
 - When the model mirror can't be reached, VQGAN files downloaded from their original sources are checked against the mirror's SHA-256 before PyTorch loads them, and coco downloads over HTTPS. A file that doesn't match is deleted with an error.
-- Backups are loaded as plain tensors, when a render is resumed and when Video Source mode reloads earlier frames, so a backup file in a run folder can't run code.
+- Backups are loaded as plain data, when a render is resumed and when Video Source mode reloads earlier frames, so a backup file in a run folder can't run code.
 
 ## [1.1.0-beta] - 2026-10-04
 
@@ -71,7 +72,7 @@ What changed in each version of PyTTI Portable, newest first.
 ### Changed
 
 - `launch.bat` re-applies the pytti-core patches on every start, so updates pulled with git take effect, and says when the installed packages are out of date.
-- `install.bat` pins the packages it installs directly to tested versions and commits, can resume an interrupted install or update an existing one in place, and keeps pip away from the user's own Python packages. pytti-core is pinned to the commit the patches are written for.
+- `install.bat` pins the packages it installs directly to tested versions and commits, can resume an interrupted install or update an existing one in place, and keeps pip away from the packages of other Pythons on the PC. pytti-core is pinned to the commit the patches are written for.
 - The default 3D camera motion uses the PyTTI 5 notebook values. Pre-animation Steps now defaults to 80, so each frame is saved fully refined, and Backups to 0; Video Source mode raises it as needed.
 - The ETA moved from the top of the live log into its own Progress box.
 - Encode Video, Video Source mode and audio input use the ffmpeg that comes with the install, so ffmpeg no longer has to be installed separately.
@@ -110,7 +111,7 @@ What changed in each version of PyTTI Portable, newest first.
 
 First public version: a Gradio web UI for pytti-core, set up by `install.bat` in an embedded Python.
 
-- Text-to-image and animation with the Limited Palette, Unlimited Palette and VQGAN image models, guided by an ensemble of CLIP models.
+- Text-to-image and animation with the Limited Palette, Unlimited Palette and VQGAN image models, guided by one or more CLIP models.
 - 2D and 3D camera motion with AdaBins depth estimation, and Video Source mode.
 - Presets saved and loaded as Hydra YAML files, a live log with an ETA, and a preview of the latest frame.
 

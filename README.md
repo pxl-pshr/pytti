@@ -1,8 +1,8 @@
 # PyTTI Portable
 
-> Neural image synthesizer — text-to-image and animation powered by CLIP + VQGAN/Limited Palette
+> Neural image synthesizer: text-to-image and animation with CLIP and VQGAN or Limited Palette
 
-PyTTI Portable is a self-contained distributable of [pytti-core](https://github.com/pytti-tools/pytti-core) with a Gradio web UI. Everything is bootstrapped from a single `install.bat` — no system-wide Python required.
+PyTTI Portable runs [pytti-core](https://github.com/pytti-tools/pytti-core) with a web UI on Windows. `install.bat` sets it up in one folder with its own Python, so the PC doesn't need one.
 
 ![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
 ![CUDA](https://img.shields.io/badge/CUDA-12.8-green)
@@ -25,15 +25,15 @@ PyTTI Portable is a self-contained distributable of [pytti-core](https://github.
 - **Gradio web UI** with live preview, config save/load, and render controls
 - **[3D animation](https://www.youtube.com/watch?v=W3oDPhUV0Pc)** with camera transforms (translate, rotate, zoom) and depth estimation
 - **Multiple image models**: Limited Palette, Unlimited Palette, and VQGAN (imagenet, coco, wikiart, sflckr, openimages)
-- **CLIP-guided rendering** with multi-model ensemble (ViT-B/32, ViT-B/16, RN50x4, etc.)
+- **CLIP-guided rendering** with one or more CLIP models at a time (ViT-B/32, ViT-B/16, RN50x4 and others)
 - **Video Source mode** for style transfer onto existing video, with optical flow keeping frames consistent
-- **Breath mode** — linear crossfade from init image to CLIP-optimized output over the full render. Frame 1 is your original image; the final frame is fully transformed by CLIP. Creates smooth "emergence" animations showing the AI interpretation gradually taking over (best with little or no camera motion)
+- **Breath mode**: crossfades from the init image to the render. Frame 1 is your image, and the last frame is all render (best with little or no camera motion)
 - **Finish time**: before you start a render, the page shows how many frames it makes and when it would be done, going by the log of an earlier render with the same size, models and cutouts
-- **Video encoding** — built-in ffmpeg encoding (MP4 H.264, ProRes 4444, ProRes HQ) directly from the Output tab, with or without the still frames before the motion starts
-- **Render queue** — change the prompt or any other setting while a render runs and press Add to Queue; it renders when the current one is done
-- **Resume Render** — continue a render that was stopped, failed or cut off by a restart from its last backup, in the same run folder
-- **Audioreactive** animation support (audio filters are set in the preset YAML)
-- **Config system** powered by Hydra — save, load, and share render presets as YAML files. A preset can run code on your PC, so only render presets from people you trust; PyTTI checks each one before it renders (see [Troubleshooting](#troubleshooting))
+- **Video encoding** (MP4 H.264, ProRes 4444, ProRes HQ) on the Output tab, with or without the still frames before the motion starts
+- **Render queue**: change the prompt or any other setting while a render runs and press Add to Queue; it renders when the current one is done
+- **Resume Render**: continue a render that was stopped, failed or cut off by a restart from its last backup, in the same run folder
+- **Audioreactive animation** (audio filters are set in the preset YAML)
+- **Presets**: save, load and share render settings as YAML files. A preset can run code on your PC, so only render presets from people you trust; PyTTI checks each one before it renders (see [Troubleshooting](#troubleshooting))
 
 ## Requirements
 
@@ -58,7 +58,7 @@ Or download the ZIP from GitHub and extract all of it. Either way, keep the fold
 
 1. Double-click **`install.bat`** (one-time, ~20-60 min depending on your connection)
 2. Double-click **`launch.bat`**
-3. A browser window opens — start rendering
+3. The UI opens in your browser
 
 To update: `git pull` from the pytti folder; [CHANGELOG.md](CHANGELOG.md) lists what changed in each version. `launch.bat` applies any new pytti-core patches automatically. When an update also changes the packages PyTTI needs, `launch.bat` says the installed packages are out of date: run `install.bat` and answer Y to update them in place. pip skips the packages that are already up to date.
 
@@ -126,11 +126,11 @@ pytti/
 
 ## How It Works
 
-PyTTI uses CLIP to guide an image generator (Limited Palette, Unlimited Palette or VQGAN) toward text prompts. In animation mode, each frame is warped via 2D/3D transforms with AdaBins depth estimation, then re-optimized toward the prompt — producing dreamlike, evolving visuals. Video Source mode follows an existing video instead, using GMA optical flow to keep frames consistent.
+PyTTI uses CLIP to steer an image (Limited Palette, Unlimited Palette or VQGAN) toward text prompts, step by step. In an animation, each frame starts as the one before it, moved by the 2D or 3D camera (3D uses depth from AdaBins), and is then refined toward the prompts again. Video Source mode follows an existing video instead, using GMA optical flow to keep frames consistent.
 
 ## Writing Prompts
 
-[PROMPTING.md](PROMPTING.md) is the format reference for prompts and presets: the scene syntax, weights and stops, masks, time-based and audio-reactive weights, preset YAML and worked examples. It is written so you can hand it to an AI assistant and ask for a prompt or a preset that loads on the first try.
+[PROMPTING.md](PROMPTING.md) is the format reference for prompts and presets: the scene syntax, weights and stops, masks, time-based and audio-reactive weights, preset YAML and examples.
 
 ## Queueing Renders
 
@@ -156,7 +156,7 @@ The **Queue** list on the Run tab names each render by its preset and the settin
 
 ## Tests
 
-The tests in `tests/` need no GPU and leave the `python` folder alone. They apply the pytti-core and kornia patches to the pristine pinned packages, run the settings checks behind Save and Start Render on the presets in the repo and on presets that must be accepted or refused, including the 77-token prompt check with CLIP's own tokenizer, and check that the files agree on model names and wheels. They also check where Resume Render continues a run, the render queue (with a stand-in for pytti), the summary a render starts with, the finish time shown before it, which frames go into a video, what is on every tab of the page, and which folder each model loads from. GitHub's Download ZIP leaves them out, so clone the repository to run them. Run them from the pytti folder with Python 3.10, in a virtual environment of their own:
+The tests in `tests/` need no GPU and leave the `python` folder alone. They apply the pytti-core and kornia patches to fresh copies of the packages `install.bat` installs, run the settings checks behind Save and Start Render on the presets in the repo and on presets that must be accepted or refused, including the 77-token prompt check with CLIP's own tokenizer, and check that the files agree on model names and wheels. They also check where Resume Render continues a run, the render queue (with a stand-in for pytti), the summary a render starts with, the finish time shown before it, which frames go into a video, what is on every tab of the page, and which folder each model loads from. GitHub's Download ZIP leaves them out, so clone the repository to run them. Run them from the pytti folder with Python 3.10, in a virtual environment of their own:
 
 ```
 py -3.10 -m venv .venv
@@ -168,22 +168,22 @@ The first run downloads the wheels `install.bat` installs and kornia, about 105 
 
 ## Resources
 
-- [Demo video](https://www.youtube.com/watch?v=W3oDPhUV0Pc) — pytti in action
-- [pytti-book](https://pytti-tools.github.io/pytti-book/intro.html) — documentation, tutorials, and parameter guide
-- [pytti-motion-preview](https://github.com/pxl-pshr/pytti-motion-preview) — camera motion preview tool
-- [pytti-notebook](https://github.com/pytti-tools/pytti-notebook) — the original Colab notebook this project is based on
+- [Demo video](https://www.youtube.com/watch?v=W3oDPhUV0Pc): pytti in action
+- [pytti-book](https://pytti-tools.github.io/pytti-book/intro.html): documentation, tutorials and a guide to the settings
+- [pytti-motion-preview](https://github.com/pxl-pshr/pytti-motion-preview): previews camera motion
+- [pytti-notebook](https://github.com/pytti-tools/pytti-notebook): the original Colab notebook this project is based on
 
 ## Credits
 
-- [David Marx](https://github.com/dmarx) & [sportsracer48](https://github.com/sportsracer48) — original pytti creators and maintainers
-- [Katherine Crowson](https://github.com/crowsonkb) — CLIP-guided generation techniques pytti-core builds on
-- [pytti-core](https://github.com/pytti-tools/pytti-core) — the rendering engine
-- [CLIP](https://github.com/openai/CLIP) — OpenAI's vision-language model
-- [taming-transformers](https://github.com/CompVis/taming-transformers) — VQGAN
-- [AdaBins](https://github.com/shariqfarooq123/AdaBins) — monocular depth estimation (3D mode)
-- [GMA](https://github.com/zacjiang/GMA) — optical flow for video mode
-- [Gradio](https://gradio.app) — web UI framework
+- [David Marx](https://github.com/dmarx) & [sportsracer48](https://github.com/sportsracer48): original pytti creators and maintainers
+- [Katherine Crowson](https://github.com/crowsonkb): the CLIP guidance techniques pytti-core builds on
+- [pytti-core](https://github.com/pytti-tools/pytti-core): the rendering engine
+- [CLIP](https://github.com/openai/CLIP): OpenAI's model that matches images and text
+- [taming-transformers](https://github.com/CompVis/taming-transformers): VQGAN
+- [AdaBins](https://github.com/shariqfarooq123/AdaBins): depth from a single image, for 3D mode
+- [GMA](https://github.com/zacjiang/GMA): optical flow, for Video Source mode and Flow Stabilization
+- [Gradio](https://gradio.app): the web UI framework
 
 ## License
 
-MIT — see [LICENSE](LICENSE). [NOTICE](NOTICE) lists the parts derived from pytti-core and who holds their copyright.
+MIT, see [LICENSE](LICENSE). [NOTICE](NOTICE) lists the parts derived from pytti-core and who holds their copyright.

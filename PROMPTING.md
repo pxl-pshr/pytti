@@ -1,17 +1,10 @@
 # Prompt format for PyTTI Portable
 
-This is the reference for writing prompts and presets for this app. Point an AI assistant at this file, or read it yourself, when you want a prompt built.
+This is the reference for writing prompts and presets for this app. It describes pytti-core as `install.bat` installs and patches it (commit `b5070aa`), and the UI's own checks. PyTTI steers an image with CLIP instead of running a diffusion model, so habits from Stable Diffusion or Midjourney do not carry over: there are no comma lists, no `(word:1.2)` emphasis and no separate negative prompt box.
 
-It describes what the installed engine does. Every rule was checked against the pytti-core commit that `install.bat` pins (`b5070aa`), with the patches from `app/patch_pytti.py` applied, and against the UI's checks in `app/presets.py`. PyTTI steers an image with CLIP instead of running a diffusion model, so habits from Stable Diffusion or Midjourney do not carry over: there are no comma lists, no `(word:1.2)` emphasis and no separate negative prompt box.
+A prompt goes into three fields on the Prompts tab: Scenes, Scene Prefix and Scene Suffix, without quotes around it. Everything else, such as camera motion, resolution and timing, has fields on the other tabs, and can also be written as a [preset file](#preset-files). Audio filters can only be set there.
 
-## If you are an AI assistant
-
-Return one of two things:
-
-- **Three prompt fields** (the default): Scenes, Scene Prefix and Scene Suffix, each in its own code block on a single line, with no quotes around them. The person pastes them into the Prompts section of the UI.
-- **A preset file** when the request involves anything beyond the prompt text, such as camera motion, resolution, timing or audio. See [Preset files](#preset-files).
-
-Follow the [grammar](#grammar) and the [hard rules](#hard-rules) exactly. They describe how the parser behaves, so a prompt that breaks them either stops the render or quietly does something other than what it says. Go through the [checklist](#checklist) before you answer.
+The [grammar](#grammar) and the [hard rules](#hard-rules) describe how the parser behaves: a prompt that breaks them either stops the render or quietly does something other than what it says. The [checklist](#checklist) sums them up.
 
 ## Grammar
 

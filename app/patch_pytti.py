@@ -380,7 +380,7 @@ PYTTI_UPDATEFUNC_PATCHES = [
         '    init_image_pil=None,\n'
         '):',
     ),
-    # Zero-pad frame filenames + breath mode blend. Only blends when the user set an
+    # Zero-pad frame filenames + breath mode blend. Only blends when the preset has an
     # init image (Video Source mode fills init_image_pil with the clip's first frame),
     # and resizes it once rather than for every saved frame.
     (
@@ -411,8 +411,8 @@ PYTTI_UPDATEFUNC_PATCHES = [
 PYTTI_LOSSORCH = SITE_PACKAGES / "pytti" / "LossAug" / "LossOrchestratorClass.py"
 
 PYTTI_LOSSORCH_PATCHES = [
-    # Fix Windows path colons breaking the prompt parser —
-    # don't embed full init_image path in loss name
+    # Fix Windows path colons breaking the prompt parser:
+    # leave the init_image path out of the loss name
     (
         '                f"init image ({params.init_image})",',
         '                f"init image",',
@@ -1065,7 +1065,7 @@ ADABINS_UNET_PATCHES = [
 
 # ── pytti-core patches: model folders ──────────────────────────────────────
 # Models load from the folders model_mirror.py picks: the pytti folder's cache/models, which
-# the UI passes to renders, or the user's .cache folder for a model earlier versions
+# the UI passes to renders, or %USERPROFILE%\.cache for a model earlier versions
 # downloaded there. VQGAN's folder is patched in workhorse.py.
 
 PYTTI_PERCEPTOR = SITE_PACKAGES / "pytti" / "Perceptor" / "__init__.py"

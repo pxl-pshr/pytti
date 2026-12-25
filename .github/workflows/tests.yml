@@ -1,9 +1,7 @@
 name: Tests
 
-# The GPU-free tests in tests/: the patches on the pristine pinned packages, the settings
-# checks in app/presets.py, Resume Render, the render queue and the start-of-render summary in
-# app/render.py, model folders, and what the files must agree on. mirror.yml checks the model
-# mirror.
+# The tests in tests/, which need no GPU; README.md says what they cover. mirror.yml checks the
+# model mirror.
 on:
   push:
   pull_request:

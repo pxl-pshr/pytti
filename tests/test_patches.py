@@ -1,5 +1,5 @@
 """
-app/patch_pytti.py against the pristine packages it patches.
+app/patch_pytti.py on fresh, unpatched copies of the packages it patches.
 
 launch.bat runs the patcher on every start, and a pytti-core patch that stops applying
 stops every launch. Most tests here run a copy of the patcher in a folder laid out like an
@@ -42,7 +42,7 @@ def alternatives(olds):
 
 
 class Install:
-    """A folder laid out like an install, holding a copy of the patcher and of the pristine
+    """A folder laid out like an install, holding a copy of the patcher and of the unpatched
     files it patches."""
 
     def __init__(self, root, pristine):
@@ -99,7 +99,7 @@ def alter(path, patches):
             middle = len(old) // 2
             path.write_text(text.replace(old, old[:middle] + "# changed\n" + old[middle:]), encoding="utf-8")
             return
-    raise AssertionError(f"{path.name}: the pristine file has the new text of every patch")
+    raise AssertionError(f"{path.name}: the unpatched file has the new text of every patch")
 
 
 @pytest.mark.parametrize("entry", ALL, ids=label)
@@ -133,7 +133,7 @@ def test_no_old_text_occurs_in_its_new_text():
 @pytest.mark.parametrize("entry", ALL, ids=label)
 def test_every_old_text_upgrades_to_the_same_result(tmp_path, patched, entry):
     """A file with all patches but one applied, and that one missing or as an earlier version
-    of it was written, is patched the same as a pristine file. This is how new and changed
+    of it was written, is patched the same as an unpatched file. This is how new and changed
     patches reach an install after a git pull."""
     target, patches, name = entry
     final = patched[target]

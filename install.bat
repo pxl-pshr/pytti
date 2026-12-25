@@ -2,11 +2,11 @@
 setlocal
 cd /d "%~dp0"
 
-:: Keep pip away from packages in the user's own Python (AppData), so the install
+:: Keep pip away from packages of other Pythons on this PC (AppData), so the install
 :: neither depends on them nor uninstalls them
 set "PYTHONNOUSERSITE=1"
 
-:: Ignore pip settings meant for the user's own Python, which can make every pip step
+:: Ignore pip settings meant for other Pythons on this PC, which can make every pip step
 :: fail: all pip.ini files (pip skips them only for a lowercase nul) and variables that
 :: require a virtualenv, install somewhere else or add constraints (step 5 sets its own)
 set "PIP_CONFIG_FILE=nul"
@@ -322,8 +322,8 @@ exit /b 0
 :patch_failed
 :: patch_pytti.py exits with 2 when it can't read or write a file, and with 1 when
 :: pytti-core doesn't match the version its patches expect. The printed command runs
-:: without the settings at the top of this file, so -s and --isolated keep the user's own
-:: Python packages and pip settings out
+:: without the settings at the top of this file, so -s and --isolated keep the packages
+:: and pip settings of other Pythons on this PC out
 echo.
 if "%PATCH%"=="2" (
     echo %RED%  Could not patch pytti-core: a file could not be read or written.%R%

@@ -1,6 +1,6 @@
 """
 Which folder each model loads from (app/model_mirror.py): the pytti folder's cache/models, or
-the user's .cache folder when an earlier version downloaded the model there. And that the
+%USERPROFILE%/.cache when an earlier version downloaded the model there. And that the
 summary a render starts with lists the files the render then fetches. Nothing is downloaded.
 """
 from pathlib import Path

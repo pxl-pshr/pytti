@@ -1,2 +1,2 @@
 # @package _global_
-# Empty override — used as the default conf so Hydra doesn't complain
+# Empty on purpose: default.yaml names this file as its conf, and Hydra needs it to exist

@@ -40,7 +40,7 @@ def get_encodable_runs():
             for ns_dir in _subdirs(time_dir / "images_out"):
                 frames = _png_count(ns_dir)
                 if frames:
-                    label = f"{day_dir.name}/{time_dir.name} ({ns_dir.name}) — {frames} frames"
+                    label = f"{day_dir.name}/{time_dir.name} ({ns_dir.name}), {frames} frames"
                     runs.append((label, str(ns_dir)))
     return runs
 
@@ -128,7 +128,7 @@ def encode_video(frames_dir: str, fps: int, fmt: str, skip_warm_up: bool = False
 
     ffmpeg = _ffmpeg_exe()
     if not ffmpeg:
-        return "ffmpeg not found. Install ffmpeg and ensure it's on your PATH."
+        return "ffmpeg not found. Install ffmpeg and add it to your PATH."
     # Pipe the frames in order rather than using an image-sequence pattern, which stops
     # at the first gap in the numbering and breaks on '%' in the path
     cmd = [ffmpeg, "-y", "-f", "image2pipe", "-framerate", str(fps), "-c:v", "png", "-i", "-"]
@@ -139,7 +139,7 @@ def encode_video(frames_dir: str, fps: int, fmt: str, skip_warm_up: bool = False
         try:
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=ffmpeg_log)
         except OSError:
-            return "ffmpeg not found. Install ffmpeg and ensure it's on your PATH."
+            return "ffmpeg not found. Install ffmpeg and add it to your PATH."
         try:
             for png in pngs:
                 if time.time() > deadline:

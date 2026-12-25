@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-:: Use only the packages in python\, not ones from the user's own Python (AppData)
+:: Use only the packages in python\, not ones from other Pythons on this PC (AppData)
 set "PYTHONNOUSERSITE=1"
 
 :: Enable ANSI escape codes (Windows 10+)
@@ -53,7 +53,7 @@ set "PATCH=%errorlevel%"
 if "%PATCH%"=="0" goto :check_packages
 :: patch_pytti.py exits with 2 when it can't read or write a file, and with 1 when
 :: pytti-core doesn't match the version its patches expect. In the printed command, -s and
-:: --isolated keep the user's own Python packages and pip settings out, as install.bat does
+:: --isolated keep the packages and pip settings of other Pythons out, as install.bat does
 echo.
 if "%PATCH%"=="2" (
     echo  %RED%Could not patch pytti-core: a file could not be read or written.%R%

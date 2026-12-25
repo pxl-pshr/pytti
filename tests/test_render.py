@@ -1,6 +1,6 @@
 """
-Resume Render's bookkeeping and the summary a render starts with (app/render.py), on run
-folders and settings made here. Nothing starts a render.
+Where Resume Render continues a run, and the summary a render starts with (app/render.py),
+on run folders and settings made here. Nothing starts a render.
 """
 import io
 import textwrap
