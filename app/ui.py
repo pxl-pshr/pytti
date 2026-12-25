@@ -511,6 +511,7 @@ def make_ui():
                         scale=1,
                         info="MP4 for sharing, ProRes for lossless editing.",
                     )
+                    encode_skip_warm_up = gr.Checkbox(label="Leave Out Warm-up Frames", value=False, scale=1, info=TIPS["skip_warm_up"])
                 with gr.Row():
                     encode_btn = gr.Button("Encode Video", variant="primary", scale=2)
                     resume_run_btn = gr.Button("Resume This Run", variant="secondary", scale=1)
@@ -899,7 +900,7 @@ def make_ui():
         encode_run_dropdown.input(fn=lambda run: run, inputs=[encode_run_dropdown], outputs=[encode_choice])
         # Default the encode FPS to the frame rate the run was rendered for
         encode_run_dropdown.change(fn=encode_fps_for_run, inputs=[encode_run_dropdown], outputs=[encode_fps])
-        encode_btn.click(fn=encode_video, inputs=[encode_run_dropdown, encode_fps, encode_format], outputs=[encode_status])
+        encode_btn.click(fn=encode_video, inputs=[encode_run_dropdown, encode_fps, encode_format, encode_skip_warm_up], outputs=[encode_status])
         # Auto-populate on load
         demo.load(fn=refresh_encode_list, outputs=[encode_run_dropdown])
 

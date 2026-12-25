@@ -78,3 +78,8 @@ def test_the_finish_time_follows_what_it_depends_on(page):
 def test_the_finish_time_reads_the_page(page, monkeypatch):
     monkeypatch.setattr(estimate, "estimate", lambda conf: conf)
     assert page.by_name["show_estimate"].fn(*range(len(presets.CONF_FIELDS))) == dict(zip(presets.CONF_FIELDS, range(len(presets.CONF_FIELDS))))
+
+
+def test_encode_video_gets_the_warm_up_option(page):
+    option = page.by_name["encode_video"].inputs[3]
+    assert option.label == "Leave Out Warm-up Frames" and option.value is False

@@ -63,6 +63,7 @@ TIPS = {
     "file_namespace": "Name for the frame files. Each render is saved to outputs/<date>/<time>/images_out/<namespace>/ inside the app folder.",
     "frames_per_second": "Playback FPS when assembling the final video. A Video Source clip is converted to it first, so an FPS below the clip's own rate skips some of its frames.",
     "save_every": "Save a frame every N steps. 0 = auto-match steps_per_frame (recommended). Set manually to override.",
+    "skip_warm_up": "Starts the video where the motion starts. Leaves out the still frames saved during Pre-animation Steps, except the last.",
     "breath_mode": "Gradually blend from init image to CLIP-optimized. Frame 1 = init image, last frame = fully optimized. Requires init image; best with little camera motion.",
     "display_every": "No visible effect in this UI: pytti reports losses only at debug level, which the log leaves out. The Latest Frame preview updates whenever a frame is saved.",
 }
@@ -111,7 +112,7 @@ HELP_SECTIONS = [
         ("steps_per_scene", "Total optimization steps per scene. Frames generated = <code>steps_per_scene / steps_per_frame</code>. Keep it at least <code>interpolation_steps</code>, or the crossfade into the next scene never finishes. More steps = more refined image and more frames. In Video Source mode the render ends with the clip, however high this is.", "number"),
         ("steps_per_frame", "Optimization steps between each animation frame. Lower = more frames (smoother video) but less refinement per frame.", "number"),
         ("interpolation_steps", "Steps for smooth crossfade between scenes (using <code>||</code> separator). Uses linear interpolation in CLIP semantic space. Set to <code>0</code> to cut between scenes instantly.", "number"),
-        ("pre_animation_steps", "Steps to run before any camera movement begins. Lets the image develop from noise before motion starts. Keep it a multiple of <code>steps_per_frame</code> (see <code>save_every</code>).", "number"),
+        ("pre_animation_steps", "Steps to run before any camera movement begins. Lets the image develop from noise before motion starts. Keep it a multiple of <code>steps_per_frame</code> (see <code>save_every</code>). The frames saved meanwhile are stills; Leave Out Warm-up Frames, next to Encode Video, leaves them out of the video.", "number"),
     ]),
     ("CLIP & Optimization", [
         ("cutouts", "Number of random crops (glimpses) per CLIP evaluation. More cutouts = richer gradients and better quality, but slower and less VRAM-efficient. 40–60 is typical.", "number"),

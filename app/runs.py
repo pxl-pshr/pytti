@@ -12,7 +12,7 @@ from pathlib import Path
 import paths
 from presets import _num, _valid_name
 import render
-from render import _ffmpeg_exe, _modified, _pngs, _render_frames, _run_settings
+from render import _ffmpeg_exe, _modified, _pngs, _render_frames, _run_settings, _save_every
 
 
 def _subdirs(folder: Path, reverse: bool = False) -> list[Path]:
@@ -57,6 +57,17 @@ def _frame_number(path: Path):
     return (int(m.group(1)) if m else -1, path.name)
 
 
+def _warm_up_frames(run_dir: Path) -> int:
+    """How many of a run's first frames were saved before the camera or clip moved, without the
+    last of them, which the motion starts from; 0 if its settings can't be read."""
+    conf = _run_settings(run_dir)
+    if conf is None or conf.get("animation_mode") in (None, False, "off"):
+        return 0
+    # The first move is in step pre_animation_steps, counted from 0, once that step has saved its frame
+    pre = max(0, int(_num(conf.get("pre_animation_steps"), 0)))
+    return max(0, (pre + 1) // _save_every(conf) - 1)
+
+
 def _discard_encode(proc: subprocess.Popen, part: Path):
     """Stop an encode and delete its unfinished output."""
     proc.kill()
@@ -67,8 +78,9 @@ def _discard_encode(proc: subprocess.Popen, part: Path):
         part.unlink(missing_ok=True)
 
 
-def encode_video(frames_dir: str, fps: int, fmt: str):
-    """Encode a PNG frame sequence to video using ffmpeg."""
+def encode_video(frames_dir: str, fps: int, fmt: str, skip_warm_up: bool = False):
+    """Encode a run's PNG frames to a video with ffmpeg, with skip_warm_up without the still
+    frames before its motion starts."""
     if not frames_dir:
         return "Select a run first."
     frames_path = Path(frames_dir)
@@ -80,13 +92,19 @@ def encode_video(frames_dir: str, fps: int, fmt: str):
     if not fps or fps < 1:
         return "Set FPS to at least 1."
     fps = int(fps)
+    run_dir = frames_path.parent.parent  # up from images_out/namespace/
+    warm_up = _warm_up_frames(run_dir) if skip_warm_up else 0
+    moving = [png for png in pngs if not 0 < _frame_number(png)[0] <= warm_up]
+    left_out = len(pngs) - len(moving)
+    if not moving:
+        return "The run ended before its motion started, so it has only warm-up frames. Untick Leave Out Warm-up Frames to encode them."
+    pngs = moving
 
     # Convert to BT.709 and tag it, which players assume for HD-sized video; ffmpeg's
     # default conversion is an untagged BT.601 one, so hues shift on playback
     bt709 = ("scale=out_color_matrix=bt709:out_range=tv,"
              "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709")
     color_tags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
-    run_dir = frames_path.parent.parent  # up from images_out/namespace/
     if fmt == "ProRes 4444 (MOV)":
         suffix = "_prores4444.mov"
         codec_args = ["-vf", bt709, "-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuva444p10le",
@@ -102,7 +120,8 @@ def encode_video(frames_dir: str, fps: int, fmt: str):
                       "-c:v", "libx264", "-crf", "17", "-preset", "slow", "-pix_fmt", "yuv420p",
                       "-movflags", "+faststart"]
 
-    out_file = run_dir / f"{frames_path.name}_{fps}fps{suffix}"
+    # Under a name of its own, so it doesn't replace the video with all of the frames
+    out_file = run_dir / f"{frames_path.name}_{fps}fps{'_no_warmup' if left_out else ''}{suffix}"
     # ffmpeg empties its output file before encoding, so encode under a temp name: a
     # failed encode then can't cost the previous export with the same settings
     part = out_file.with_name(f"{out_file.stem}.part{out_file.suffix}")
@@ -167,6 +186,8 @@ def encode_video(frames_dir: str, fps: int, fmt: str):
             part.unlink(missing_ok=True)
         return f"Could not replace {out_file.name}. Close it in your video player and try again."
     msg = f"Encoded {written} frames → {out_file.name}\nSaved to: {out_file}"
+    if skip_warm_up:
+        msg += f"\nLeft out {left_out} warm-up frame{'s' if left_out != 1 else ''}." if left_out else "\nThis run has no warm-up frames to leave out."
     if skipped:
         msg += f"\nSkipped {skipped} unfinished frame{'s' if skipped > 1 else ''}."
     if render._running and render._render_dir is not None and frames_path.is_relative_to(render._render_dir):
