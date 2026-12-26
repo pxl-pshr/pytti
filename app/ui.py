@@ -9,7 +9,7 @@ presets.py (presets and their checks), render.py (running renders), render_queue
 (renders waiting their turn), runs.py (runs on disk and Encode Video) and estimate.py
 (what a render makes and when it is done).
 """
-__version__ = "1.1.0-beta"  # install.bat and launch.bat read this line for their banners
+__version__ = "1.2.0-beta"  # install.bat and launch.bat read this line for their banners
 import ctypes
 import os
 import sys

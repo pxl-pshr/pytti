@@ -4,6 +4,8 @@ What changed in each version of PyTTI Portable, newest first.
 
 ## [Unreleased]
 
+## [1.2.0-beta] - 2026-12-25
+
 ### Added
 
 - A render queue. Add to Queue saves the preset like Start Render and renders it, as it is at that moment, after the current render, so the prompt or any other setting can be changed and queued while a render runs. Renders in the queue start by themselves, also with the page closed. The Queue list on the Run tab names each one by the settings it changes and takes renders out again, and Finished renders shows which run folder each one went to. A render that fails stays in the list while the next one starts, and Start Queue continues it. Stop Render holds the queue, and a queue that isn't done when PyTTI closes is there again the next time, until Start Queue.
@@ -125,5 +127,6 @@ Updates released under the same version through April 2026 added:
 
 On an install updated with `git pull`, breath mode, zero-padded frame names, Save Every 0 and the init image fix needed a reinstall to take effect, because `launch.bat` only started applying new pytti-core patches in 1.1.0-beta.
 
-[Unreleased]: https://github.com/pxl-pshr/pytti/compare/v1.1.0-beta...HEAD
+[Unreleased]: https://github.com/pxl-pshr/pytti/compare/v1.2.0-beta...HEAD
+[1.2.0-beta]: https://github.com/pxl-pshr/pytti/releases/tag/v1.2.0-beta
 [1.1.0-beta]: https://github.com/pxl-pshr/pytti/releases/tag/v1.1.0-beta
