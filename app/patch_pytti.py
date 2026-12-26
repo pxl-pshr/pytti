@@ -404,6 +404,14 @@ PYTTI_UPDATEFUNC_PATCHES = [
         '\n'
         '        im.save(filename)',
     ),
+    # Keep Target Palette, for the clip moves of Video Source mode (see Transforms.py)
+    (
+        '                    lock_palette=params.lock_palette,\n'
+        '                    save_every=params.save_every,\n',
+        '                    lock_palette=params.lock_palette,\n'
+        '                    keep_target_palette=getattr(params, "keep_target_palette", True),\n'
+        '                    save_every=params.save_every,\n',
+    ),
 ]
 
 # ── pytti-core patches: LossOrchestratorClass.py ─────────────────────────────
@@ -778,6 +786,15 @@ PYTTI_AUDIOPARSE_PATCHES = [
 
 PYTTI_TRANSFORMS = SITE_PACKAGES / "pytti" / "Transforms.py"
 
+# The palette lock after a clip move as the previous version of this script set it, without
+# keep_target_palette; installs patched with it are upgraded in place
+_KEEP_PALETTE_V1 = (
+    '                    keep_palette = lock_palette or img.use_pallet_target\n'
+    '                    img.lock_pallet()\n'
+    '                    img.encode_image(next_step_pil, smart_encode=False)\n'
+    '                    img.lock_pallet(keep_palette)\n'
+)
+
 PYTTI_TRANSFORMS_PATCHES = [
     # An audio variable used bare in a 2D camera move (zoom_x_2d: 'fLo*20') is a numpy
     # float64, which made the 2D move's matrix float64 and the render stop with "expected
@@ -845,12 +862,25 @@ PYTTI_TRANSFORMS_PATCHES = [
     # Re-encode Each Frame locks the palette while it encodes the clip's next frame, and then
     # set the lock to lock_palette. With that off, a target palette was dropped at the first
     # clip move: the colors went to half brightness and then drifted. A palette that was fixed
-    # before the clip move now stays fixed.
+    # before the clip move now stays fixed, unless keep_target_palette is off, which gives the
+    # look renders had before.
     (
-        '                    img.lock_pallet()\n'
-        '                    img.encode_image(next_step_pil, smart_encode=False)\n'
-        '                    img.lock_pallet(lock_palette)\n',
-        '                    keep_palette = lock_palette or img.use_pallet_target\n'
+        '    device=None,\n'
+        '):\n'
+        '    # ugh this is GROSSSSS....\n',
+        '    device=None,\n'
+        '    keep_target_palette=True,\n'
+        '):\n'
+        '    # ugh this is GROSSSSS....\n',
+    ),
+    (
+        (
+            '                    img.lock_pallet()\n'
+            '                    img.encode_image(next_step_pil, smart_encode=False)\n'
+            '                    img.lock_pallet(lock_palette)\n',
+            _KEEP_PALETTE_V1,
+        ),
+        '                    keep_palette = lock_palette or (keep_target_palette and img.use_pallet_target)\n'
         '                    img.lock_pallet()\n'
         '                    img.encode_image(next_step_pil, smart_encode=False)\n'
         '                    img.lock_pallet(keep_palette)\n',

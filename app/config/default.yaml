@@ -88,6 +88,7 @@ hdr_weight: 0.35
 palette_normalization_weight: 0.75
 show_palette: false
 target_palette: ''
+keep_target_palette: true
 lock_palette: false
 
 ##############

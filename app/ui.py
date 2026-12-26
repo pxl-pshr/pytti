@@ -462,6 +462,7 @@ def make_ui():
                     random_initial_palette = gr.Checkbox(label="Random Initial Palette", value=cfg.get("random_initial_palette"), info=TIPS["random_initial_palette"])
                     lock_palette = gr.Checkbox(label="Lock Palette", value=cfg.get("lock_palette"), info=TIPS["lock_palette"])
                 target_palette = gr.Textbox(label="Target Palette", value=_text_value("target_palette", cfg.get("target_palette")), info=TIPS["target_palette"])
+                keep_target_palette = gr.Checkbox(label="Keep Target Palette", value=cfg.get("keep_target_palette"), info=TIPS["keep_target_palette"])
 
             # ----------------------------------------------------------------
             # TAB: Stabilization & Audio
@@ -583,7 +584,7 @@ def make_ui():
             palette_size=palette_size, palettes=palettes, pixel_size=pixel_size, gamma=gamma,
             hdr_weight=hdr_weight, palette_normalization_weight=palette_normalization_weight,
             random_initial_palette=random_initial_palette, lock_palette=lock_palette,
-            target_palette=target_palette,
+            target_palette=target_palette, keep_target_palette=keep_target_palette,
             frames_per_second=frames_per_second, save_every=save_every, display_every=display_every,
             file_namespace=file_namespace, backups=backups,
             field_of_view=field_of_view, near_plane=near_plane, far_plane=far_plane,

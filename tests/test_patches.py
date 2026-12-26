@@ -253,14 +253,17 @@ def animate_video_source(patched, monkeypatch):
     return names["animate_video_source"]
 
 
-@pytest.mark.parametrize("target_palette, lock_palette, fixed", [
-    (True, False, True),  # was dropped at the first clip move
-    (True, True, True),
-    (False, False, False),
-    (False, True, True),
+@pytest.mark.parametrize("target_palette, lock_palette, keep, fixed", [
+    (True, False, {}, True),  # was dropped at the first clip move
+    (True, False, {"keep_target_palette": True}, True),
+    (True, False, {"keep_target_palette": False}, False),  # the look from before
+    (True, True, {"keep_target_palette": False}, True),
+    (False, False, {"keep_target_palette": True}, False),
+    (False, True, {"keep_target_palette": False}, True),
 ])
-def test_video_source_keeps_a_target_palette(animate_video_source, target_palette, lock_palette, fixed):
-    """A target palette stays fixed at every clip move. Without one, Lock Palette decides."""
+def test_video_source_keeps_a_target_palette(animate_video_source, target_palette, lock_palette, keep, fixed):
+    """A target palette stays fixed at every clip move, unless Keep Target Palette is off.
+    Without one, or with it off, Lock Palette decides."""
     # As workhorse.py sets the image up: with a target palette, it doesn't look at lock_palette
     img = PixelImage(fixed=target_palette or lock_palette)
     clip = MagicMock(**{"__len__.return_value": 30, "get_data.return_value": np.zeros((8, 6, 3), np.uint8)})
@@ -270,7 +273,7 @@ def test_video_source_keeps_a_target_palette(animate_video_source, target_palett
         animate_video_source(
             i=move * 10, img=img, video_frames=clip, optical_flows=[flow], base_name="run", pre_animation_steps=10,
             frame_stride=1, steps_per_frame=10, file_namespace="run", reencode_each_frame=True,
-            lock_palette=lock_palette, save_every=10, infill_mode="wrap", sampling_mode="bicubic")
+            lock_palette=lock_palette, save_every=10, infill_mode="wrap", sampling_mode="bicubic", **keep)
         assert (img.encoded, img.use_pallet_target) == (move, fixed)
 
 
