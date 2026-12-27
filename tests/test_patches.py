@@ -254,15 +254,15 @@ def animate_video_source(patched, monkeypatch):
 
 
 @pytest.mark.parametrize("target_palette, lock_palette, keep, fixed", [
-    (True, False, {}, True),  # was dropped at the first clip move
+    (True, False, {}, False),  # off by default
     (True, False, {"keep_target_palette": True}, True),
-    (True, False, {"keep_target_palette": False}, False),  # the look from before
+    (True, False, {"keep_target_palette": False}, False),
     (True, True, {"keep_target_palette": False}, True),
     (False, False, {"keep_target_palette": True}, False),
     (False, True, {"keep_target_palette": False}, True),
 ])
 def test_video_source_keeps_a_target_palette(animate_video_source, target_palette, lock_palette, keep, fixed):
-    """A target palette stays fixed at every clip move, unless Keep Target Palette is off.
+    """A target palette stays fixed at every clip move with Keep Target Palette on.
     Without one, or with it off, Lock Palette decides."""
     # As workhorse.py sets the image up: with a target palette, it doesn't look at lock_palette
     img = PixelImage(fixed=target_palette or lock_palette)

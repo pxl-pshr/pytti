@@ -406,10 +406,16 @@ PYTTI_UPDATEFUNC_PATCHES = [
     ),
     # Keep Target Palette, for the clip moves of Video Source mode (see Transforms.py)
     (
+        (
+            '                    lock_palette=params.lock_palette,\n'
+            '                    save_every=params.save_every,\n',
+            # as the previous version of this script patched it, with the setting on by default
+            '                    lock_palette=params.lock_palette,\n'
+            '                    keep_target_palette=getattr(params, "keep_target_palette", True),\n'
+            '                    save_every=params.save_every,\n',
+        ),
         '                    lock_palette=params.lock_palette,\n'
-        '                    save_every=params.save_every,\n',
-        '                    lock_palette=params.lock_palette,\n'
-        '                    keep_target_palette=getattr(params, "keep_target_palette", True),\n'
+        '                    keep_target_palette=getattr(params, "keep_target_palette", False),\n'
         '                    save_every=params.save_every,\n',
     ),
 ]
@@ -860,16 +866,22 @@ PYTTI_TRANSFORMS_PATCHES = [
         '        current_step_pil = clip_frame(video_frames, old_frame_n, img.image_shape, keep)\n',
     ),
     # Re-encode Each Frame locks the palette while it encodes the clip's next frame, and then
-    # set the lock to lock_palette. With that off, a target palette was dropped at the first
-    # clip move: the colors went to half brightness and then drifted. A palette that was fixed
-    # before the clip move now stays fixed, unless keep_target_palette is off, which gives the
-    # look renders had before.
+    # set the lock to lock_palette. With that off, a target palette is dropped at the first
+    # clip move: the colors go to half brightness and then change to the clip's own. With
+    # keep_target_palette on, a palette that was fixed before the clip move stays fixed.
     (
+        (
+            '    device=None,\n'
+            '):\n'
+            '    # ugh this is GROSSSSS....\n',
+            # as the previous version of this script patched it, with the setting on by default
+            '    device=None,\n'
+            '    keep_target_palette=True,\n'
+            '):\n'
+            '    # ugh this is GROSSSSS....\n',
+        ),
         '    device=None,\n'
-        '):\n'
-        '    # ugh this is GROSSSSS....\n',
-        '    device=None,\n'
-        '    keep_target_palette=True,\n'
+        '    keep_target_palette=False,\n'
         '):\n'
         '    # ugh this is GROSSSSS....\n',
     ),
