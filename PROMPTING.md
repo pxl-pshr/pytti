@@ -53,7 +53,7 @@ Typical weights:
 | Style and quality keywords | 1 to 2 |
 | Things to remove | -1 with stop -.95 |
 
-A stop tells a prompt when it has done enough. For a positive weight the stop is between 0 and 1, and a lower stop pushes further: `birds:1:0.87` adds only a light touch of birds. For a negative weight the stop is between -1 and 0, and `-.95` is the standard value.
+A stop tells a prompt when it has done enough. For a positive weight the stop is between 0 and 1, and a lower stop pushes further: `birds:1:0.87` adds only a light touch of birds. For a negative weight the stop is between -1 and 0, and `-.95` is the standard value. The stop doesn't scale with the weight, so a half-strength negative is `text:-.5:-.95`.
 
 A scene works best with 3 to 6 prompts of its own. Put shared style in the prefix and cleanup in the suffix.
 
@@ -216,7 +216,51 @@ Suffixes to copy:
 | text:-1:-.95 | watermark:-1:-.95 | signature:-1:-.95 | collage:-1:-.95 | comic book:-1:-.95
 ```
 
-The second one also removes the patchwork look the engine sometimes produces. Add `| faces:-1:-.95 | eyes:-1:-.95` to keep faces out of landscapes.
+The second one also removes the patchwork look the engine sometimes produces.
+
+To keep little people out, name what they look like in your renders. CLIP makes them up in dense textures such as coral, often as police officers, rescue workers and toy figures, and `faces` and `eyes` hardly react to those:
+
+```text
+| text:-1:-.95 | signature:-1:-.95 | police officer:-1:-.95 | man in uniform:-1:-.95 | action figure:-1:-.95
+```
+
+Negative prompts can also take colors and shapes with them: this list turned a blue background purple. A normal prompt for what went missing, such as `| deep blue water:1`, brings it back. [Tested results](#tested-results) has the details.
+
+## Tested results
+
+What test renders showed, newest first. Each test is one short render per prompt with one seed, checked by eye on some of its frames, so read these as pointers and not as rules. After a new test, add a dated entry here with the prompt, the settings that matter, what worked and what it cost, and correct any advice above that it disproves.
+
+### 2026-12-28: four scene prompts on one clip
+
+Video Source, a clip of a woman in front of a dark gray wall, 418x792, 50 frames, 80 steps per frame, Limited Palette, ViTB32 + ViTB16 + RN50x4, Direct Stabilization 1. Suffix: `| text:-1:-.95 | watermark:-1:-.95 | signature:-1:-.95 | police officer:-1:-.95 | man in uniform:-1:-.95 | action figure:-1:-.95`.
+
+| Scene Prefix | Scenes | Result |
+|--------------|--------|--------|
+| `made of glass \|` | `stained glass cathedral window:3 \| lead lines between panes of ruby and emerald glass:2 \| sunlight shining through colored glass:1.5 \| ornate gothic rose window:1.5` | Reads very clearly, in ruby, emerald and gold. The figure stays readable until about frame 30 |
+| `woodcut print \|` | `black ink engraving of twisted tree roots:3 \| fine cross hatching on old parchment:2 \| charcoal and bone white woodcut:2 \| gnarled bark` | Reads very clearly, in black on tan. The figure stays readable until about frame 30 |
+| `macro photography \|` | `flowing liquid chrome:3 \| iridescent holographic oil slick:2 \| molten gold ripples:2 \| mirror reflections on polished mercury` | Reads clearly, in gold and gray with rainbow streaks. Softest outline of the four |
+| `National Geographic photo \|` | `rivers of glowing lava:3 \| cracked black obsidian rock:2.5 \| crimson vermillion ember fire:2 \| volcanic smoke and sparks` | Reads very clearly, in orange on black. Cleanest in motion |
+
+- A different subject, medium and material changes the look far more than different negative prompts do.
+- The colors came from the prompts, not from the gray clip.
+- The woman's face was gone by frame 5 in all four, and fast arm movement smeared the picture from about frame 40.
+- No little people in the 8 frames checked of each. There was no render without the people negatives, so the subjects may be the reason.
+
+### 2026-12-28: negative prompts against little people
+
+Video Source, a clip of a woman in front of a blue wall, `glowing coral reef made of flowers`, 432x768, 50 frames, other settings as above. 8 frames of each were checked. Blue is its share of the picture at frames 15, 30 and 50.
+
+| Suffix | Little people | Blue | Branching coral |
+|--------|---------------|------|-----------------|
+| `\| signature:-1:-.95 \| signatures:-1:-.95 \| text:-1:-.95` (called base below) | About 9 per frame from frame 15 | 14%, 14%, 10% | Plenty |
+| `\| text:-1:-.95 \| signature:-1:-.95 \| police officer:-1:-.95 \| man in uniform:-1:-.95 \| action figure:-1:-.95` | None | 0%, 1%, 1% | Less |
+| The one above, then `\| deep blue water:1` | None | 46%, 46%, 44% | Most, but olive green instead of pink |
+| Base, then `\| police officer:-1:-.95` | 1 or 2 figure-like shapes | 3%, 7%, 6% | A lot |
+| Base, then `\| police officer:-.5:-.95 \| man in uniform:-.5:-.95 \| action figure:-.5:-.95` | None | 3%, 5%, 6% | Some |
+| Base, then `\| tiny people:-1:-.95 \| toy figurine:-1:-.95` | None | 1%, 1%, 1% | Least |
+
+- `faces:-1:-.95` only pushes while CLIP scores a crop above about 0.19 for "faces". Small crops of the figures in an earlier coral render scored about 0.18 with ViTB32 and ViTB16, so it was mostly off.
+- Adding `scuba diver` and `realistic human face` to the people list, on another clip, also left no little people, but there were far fewer branching corals.
 
 ## Examples
 
