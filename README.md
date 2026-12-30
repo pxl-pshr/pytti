@@ -182,12 +182,18 @@ The first run downloads the wheels `install.bat` installs and kornia, about 105 
 
 - [David Marx](https://github.com/dmarx) & [sportsracer48](https://github.com/sportsracer48): original pytti creators and maintainers
 - [Katherine Crowson](https://github.com/crowsonkb): the CLIP guidance techniques pytti-core builds on
+- [advadnoun](https://twitter.com/advadnoun): the BigGAN + CLIP method that pytti-core's way of optimizing an image is based on
+- [dribnet](https://github.com/dribnet) (Tom White) and [jbusted](https://twitter.com/jbusted1): code in the part of pytti-core that shows CLIP the image in pieces
 - [pytti-core](https://github.com/pytti-tools/pytti-core): the rendering engine
 - [CLIP](https://github.com/openai/CLIP): OpenAI's model that matches images and text
 - [taming-transformers](https://github.com/CompVis/taming-transformers): VQGAN
-- [AdaBins](https://github.com/shariqfarooq123/AdaBins): depth from a single image, for 3D mode
+- [AdaBins](https://github.com/shariqfarooq123/AdaBins): depth from a single image, for 3D mode. Its encoder is an [EfficientNet](https://arxiv.org/abs/1905.11946) from Ross Wightman's [gen-efficientnet-pytorch](https://github.com/rwightman/gen-efficientnet-pytorch)
 - [GMA](https://github.com/zacjiang/GMA): optical flow, for Video Source mode and Flow Stabilization
+- [Artistic style transfer for videos](https://github.com/manuelruder/artistic-videos) by Manuel Ruder, Alexey Dosovitskiy and Thomas Brox ([paper](https://arxiv.org/abs/1604.08610)): the check in pytti-core for where optical flow can be trusted. Its code is for non-profit use only
+- [pixray](https://github.com/pixray/pixray): hosts the WikiArt VQGAN model
+- [Kornia](https://github.com/kornia/kornia): the random flips, turns and tilts of CLIP's views
 - [Gradio](https://gradio.app): the web UI framework
+- [PyTorch](https://pytorch.org), [Hydra](https://github.com/facebookresearch/hydra) and [FFmpeg](https://ffmpeg.org): what the models, the presets and the videos run on
 
 ## License
 

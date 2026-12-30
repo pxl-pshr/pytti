@@ -13,6 +13,7 @@ What changed in each version of PyTTI Portable, newest first.
 ### Changed
 
 - The UI no longer draws scanlines over the page, which also darkened every fourth pixel row of the image previews.
+- The credits in README.md name more of the people, papers and projects pytti-core builds on.
 
 ## [1.2.0-beta] - 2026-12-25
 
